@@ -2,6 +2,7 @@ package adrianmikula.jakartamigration.intellij.ui;
 
 import adrianmikula.jakartamigration.intellij.model.DependencySummary;
 import adrianmikula.jakartamigration.intellij.model.MigrationDashboard;
+import adrianmikula.jakartamigration.intellij.service.AdvancedScanCategory;
 import adrianmikula.jakartamigration.intellij.service.AdvancedScanningService;
 import adrianmikula.jakartamigration.platforms.config.RiskScoringConfig;
 import adrianmikula.jakartamigration.risk.RiskScoringService;
@@ -14,12 +15,15 @@ import adrianmikula.jakartamigration.intellij.ui.UIColors;
 import adrianmikula.jakartamigration.intellij.ui.SupportComponent;
 import adrianmikula.jakartamigration.intellij.ui.components.TruncationHelper;
 import adrianmikula.jakartamigration.intellij.ui.components.RiskGauge;
+import adrianmikula.jakartamigration.intellij.service.AuditUpsellService;
 import adrianmikula.jakartamigration.intellij.ui.components.PremiumUpgradeButton;
 import adrianmikula.jakartamigration.intellij.ui.components.ConfidenceGauge;
 import adrianmikula.jakartamigration.intellij.ui.components.EffortGauge;
-import adrianmikula.jakartamigration.intellij.ui.components.CombinedConfidenceGauge;
+import adrianmikula.jakartamigration.intellij.ui.components.ComplexityGauge;
+import adrianmikula.jakartamigration.intellij.ui.components.PieChartPanel;
 import adrianmikula.jakartamigration.platforms.model.EnhancedPlatformScanResult;
 import adrianmikula.jakartamigration.advancedscanning.domain.ComprehensiveScanResults;
+import adrianmikula.jakartamigration.dependencyanalysis.util.BuildFileDiscovery;
 import com.intellij.openapi.diagnostic.Logger;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.ui.Messages;
@@ -30,6 +34,8 @@ import com.intellij.ui.table.JBTable;
 import org.jetbrains.annotations.NotNull;
 
 import java.util.Objects;
+import java.util.stream.Collectors;
+import java.nio.file.*;
 
 import javax.swing.*;
 import javax.swing.table.DefaultTableModel;
@@ -42,6 +48,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CompletableFuture;
 import java.util.function.Consumer;
 import java.util.stream.Collectors;
 
@@ -55,6 +62,7 @@ public class DashboardComponent implements ScanProgressListener {
     private final JPanel panel;
     private final Project project;
     private MigrationDashboard dashboard;
+    private boolean analysisRunning = false;
     private final Consumer<ActionEvent> onAnalyze;
     private final AdvancedScanningService advancedScanningService;
     private final CreditsService creditsService;
@@ -66,11 +74,26 @@ public class DashboardComponent implements ScanProgressListener {
     // Cache for preventing unnecessary updates
     private Integer lastCalculatedRiskScore = null;
 
+    // Last dial values used by the audit upsell CTA
+    private int lastComplexityScore = 0;
+    private int lastRiskScore = 0;
+    private int lastAutomationScore = 100;
+
+    // Cached file counts (computed asynchronously to avoid EDT freezes)
+    private volatile int cachedTotalFileCount = -1;
+    private volatile int cachedTestFileCount = -1;
+    private volatile int cachedModuleCount = -1;
+
     // UI Components for gauges (top section)
     private JPanel gaugesPanel;
-    private CombinedConfidenceGauge confidenceGauge;
+    private ComplexityGauge complexityGauge;
     private RiskGauge migrationRiskGauge;
     private EffortGauge effortScoreGauge;
+
+    // Pie chart summary components (above gauges)
+    private PieChartPanel compatibilityChart;
+    private PieChartPanel sourceFindingsChart;
+    private PieChartPanel automationChart;
 
     // Explanation panels for grid layout (column 2)
     private JPanel riskExplanationPanel;
@@ -141,6 +164,14 @@ public class DashboardComponent implements ScanProgressListener {
     
     // Project Size Component
     private JBLabel projectSizeValue;
+
+    // Core Vitals Components
+    private JBLabel coreVitalsProjectFilesValue;
+    private JBLabel coreVitalsTestFilesValue;
+    private JBLabel coreVitalsTestCoverageValue;
+    private JBLabel coreVitalsTotalDependenciesValue;
+    private JBLabel coreVitalsOrganisationalDepsValue;
+    private JBLabel coreVitalsInternalModulesValue;
     
     // UI Components for scan results table (removed - was integrated into basicResultsPanel)
     // Note: scan results now displayed directly in basicResultsPanel as count labels
@@ -179,6 +210,9 @@ public class DashboardComponent implements ScanProgressListener {
     // Progress bar for advanced scans
     private JProgressBar advancedScanProgressBar;
     private JLabel advancedScanProgressLabel;
+
+    // Prominent audit upsell warning box (shown when complexity thresholds are exceeded)
+    private JPanel complexityWarningPanel;
 
     // Analyse button - instance field for external control
     private JButton analyseButton;
@@ -232,6 +266,9 @@ public class DashboardComponent implements ScanProgressListener {
         // Update all components with new data
         updateGauges();
         updateSummary();
+
+        // Refresh file counts in background to avoid EDT freeze
+        refreshFileCountsInBackground();
     }
     
     /**
@@ -239,6 +276,27 @@ public class DashboardComponent implements ScanProgressListener {
      */
     public MigrationDashboard getDashboard() {
         return dashboard;
+    }
+
+    /**
+     * Refreshes file count caches in a background thread, then triggers a gauge
+     * update on the EDT. This prevents 10+ second freezes when updateGauges()
+     * is called on the EDT and has to walk the filesystem.
+     */
+    private void refreshFileCountsInBackground() {
+        if (project == null || project.getBasePath() == null) return;
+        CompletableFuture.supplyAsync(() -> {
+            int total = getTotalFileCount();
+            int tests = getTestFileCount();
+            int modules = getModuleCount();
+            return new int[]{total, tests, modules};
+        }).thenAccept(counts -> {
+            cachedTotalFileCount = counts[0];
+            cachedTestFileCount = counts[1];
+            cachedModuleCount = counts[2];
+            // Re-run gauges with the now-cached values (EDT-safe since setScore is swing)
+            SwingUtilities.invokeLater(this::updateGauges);
+        });
     }
 
     private void initializeComponent() {
@@ -263,6 +321,11 @@ public class DashboardComponent implements ScanProgressListener {
         JPanel mainPanel = new JBPanel<>();
         mainPanel.setLayout(new BoxLayout(mainPanel, BoxLayout.Y_AXIS));
 
+        // Summary pie charts (above dials)
+        JPanel chartsPanel = createChartsPanel();
+        chartsPanel.setAlignmentX(Component.LEFT_ALIGNMENT);
+        mainPanel.add(chartsPanel);
+
         // Top: Gauges (Risk Assessment)
         gaugesPanel = createGaugesPanel();
         gaugesPanel.setAlignmentX(Component.LEFT_ALIGNMENT);
@@ -282,6 +345,12 @@ public class DashboardComponent implements ScanProgressListener {
         scrollPane.getVerticalScrollBar().setUnitIncrement(16);
 
         panel.add(scrollPane, BorderLayout.CENTER);
+
+        // Prominent warning box for migrations that exceed the configured complexity threshold
+        complexityWarningPanel = new JBPanel<>(new BorderLayout());
+        complexityWarningPanel.setBorder(BorderFactory.createEmptyBorder(0, 0, 0, 0));
+        panel.add(complexityWarningPanel, BorderLayout.NORTH);
+
     }
 
     /**
@@ -330,9 +399,35 @@ public class DashboardComponent implements ScanProgressListener {
             // Update new dashboard components with advanced scan data
             updateGauges();
             updateSummary();
+
+            // CTA warning is refreshed by updateGauges() which uses the latest dial values
         });
     }
     
+    /**
+     * Updates the prominent CTA warning box above the Risk tab.
+     * Shows the audit upsell panel when any dial exceeds configured thresholds.
+     */
+    private void updateCtaWarning() {
+        if (complexityWarningPanel == null) {
+            return;
+        }
+
+        SwingUtilities.invokeLater(() -> {
+            complexityWarningPanel.removeAll();
+            JPanel warning = AuditUpsellService.createCtaWarningPanel(project,
+                    lastComplexityScore, lastRiskScore, lastAutomationScore);
+            if (warning != null) {
+                complexityWarningPanel.add(warning, BorderLayout.CENTER);
+                complexityWarningPanel.setVisible(true);
+            } else {
+                complexityWarningPanel.setVisible(false);
+            }
+            complexityWarningPanel.revalidate();
+            complexityWarningPanel.repaint();
+        });
+    }
+
     /**
      * Helper method to get detected platforms from platforms tab component
      */
@@ -360,7 +455,6 @@ public class DashboardComponent implements ScanProgressListener {
         SwingUtilities.invokeLater(() -> {
             if (advancedScanProgressBar != null && total > 0) {
                 int percentage = (completed * 100) / total;
-                advancedScanProgressBar.setForeground(Color.WHITE);
                 advancedScanProgressBar.setValue(percentage);
                 advancedScanProgressBar.setString(completed + " / " + total + " scans");
             }
@@ -529,6 +623,18 @@ private void resetAdvancedScanCounts() {
         return panel;
     }
 
+    public int getCurrentComplexity() {
+        return lastComplexityScore;
+    }
+
+    public int getCurrentRisk() {
+        return lastRiskScore;
+    }
+
+    public int getCurrentAutomation() {
+        return lastAutomationScore;
+    }
+
     /**
      * Sets the analysis running state - disables/enables button and updates progress UI.
      * Should be called on EDT (Event Dispatch Thread) via SwingUtilities.invokeLater.
@@ -536,6 +642,7 @@ private void resetAdvancedScanCounts() {
      * @param running true if analysis is starting, false when complete
      */
     public void setAnalysisRunning(boolean running) {
+        analysisRunning = running;
         SwingUtilities.invokeLater(() -> {
             // Update internal analyze button (if it exists)
             if (analyseButton != null) {
@@ -563,7 +670,6 @@ private void resetAdvancedScanCounts() {
             
             // Update internal progress bar (if it exists)
             if (mainScanProgressBar != null) {
-                mainScanProgressBar.setForeground(Color.WHITE);
                 mainScanProgressBar.setIndeterminate(running);
                 if (running) {
                     mainScanProgressBar.setString("Scanning in progress... Please wait");
@@ -577,7 +683,6 @@ private void resetAdvancedScanCounts() {
             
             // Update external progress bar (from MigrationToolWindow)
             if (externalProgressBar != null) {
-                externalProgressBar.setForeground(Color.WHITE);
                 externalProgressBar.setIndeterminate(running);
                 if (running) {
                     externalProgressBar.setString("Scanning in progress... Please wait");
@@ -591,6 +696,9 @@ private void resetAdvancedScanCounts() {
                         externalProgressLabel.setText(""); // Clear external label since text is now in progress bar
                     }
                 }
+            }
+            if (running) {
+                showPendingDependencies();
             }
         });
     }
@@ -630,13 +738,12 @@ private void resetAdvancedScanCounts() {
         SwingUtilities.invokeLater(() -> {
             // Update internal progress bar (if it exists)
             if (mainScanProgressBar != null && mainScanProgressLabel != null) {
-                mainScanProgressBar.setForeground(Color.WHITE);
                 if (total > 0) {
                     // Show determinate progress
                     mainScanProgressBar.setIndeterminate(false);
                     int percentage = (completed * 100) / total;
                     mainScanProgressBar.setValue(percentage);
-                    mainScanProgressBar.setString(phase + " (" + completed + "/" + total + ") - " + phase + " in progress...");
+                    mainScanProgressBar.setString(phase + " (" + completed + "/" + total + ")");
                     mainScanProgressLabel.setText(""); // Clear external label since text is now in progress bar
                 } else {
                     // Show indeterminate progress for unknown total
@@ -648,13 +755,12 @@ private void resetAdvancedScanCounts() {
             
             // Update external progress bar (from MigrationToolWindow)
             if (externalProgressBar != null && externalProgressLabel != null) {
-                externalProgressBar.setForeground(Color.WHITE);
                 if (total > 0) {
                     // Show determinate progress
                     externalProgressBar.setIndeterminate(false);
                     int percentage = (completed * 100) / total;
                     externalProgressBar.setValue(percentage);
-                    externalProgressBar.setString(phase + " (" + completed + "/" + total + ") - " + phase + " in progress...");
+                    externalProgressBar.setString(phase + " (" + completed + "/" + total + ")");
                     externalProgressLabel.setText(""); // Clear external label since text is now in progress bar
                 } else {
                     // Show indeterminate progress for unknown total
@@ -784,6 +890,11 @@ private void resetAdvancedScanCounts() {
                         updateScanCountWithColor(restSoapScanCountValue, resultCount);
                     }
                     break;
+                case "Transitive Dependencies":
+                    if (transitiveDependencyScanCountValue != null) {
+                        updateScanCountWithColor(transitiveDependencyScanCountValue, resultCount);
+                    }
+                    break;
                 default:
                     // For other scan types, just log the completion
                     LOG.info("Sub-scan completed: " + scanType + " with " + resultCount + " results");
@@ -839,11 +950,11 @@ private void resetAdvancedScanCounts() {
         effortExplanationPanel = createEffortExplanationPanel();
         gridContainer.add(effortExplanationPanel, gbc);
 
-        // Row 3: Confidence Score
+        // Row 3: Complexity Score
         gbc.gridx = 0; gbc.gridy = 2;
         gbc.anchor = GridBagConstraints.CENTER;
-        confidenceGauge = new CombinedConfidenceGauge("Confidence");
-        gridContainer.add(confidenceGauge, gbc);
+        complexityGauge = new ComplexityGauge("Complexity");
+        gridContainer.add(complexityGauge, gbc);
 
         gbc.gridx = 1;
         gbc.anchor = GridBagConstraints.NORTHWEST;
@@ -862,6 +973,130 @@ private void resetAdvancedScanCounts() {
         panel.add(slidersPanel, BorderLayout.SOUTH);
 
         return panel;
+    }
+
+    /**
+     * Creates the summary pie charts panel shown above the risk dials.
+     */
+    private JPanel createChartsPanel() {
+        JPanel panel = new JBPanel<>(new GridLayout(1, 3, 10, 10));
+        panel.setBorder(BorderFactory.createCompoundBorder(
+                createTransparentTitledBorder("Overview"),
+                BorderFactory.createEmptyBorder(5, 5, 5, 5)
+        ));
+
+        compatibilityChart = new PieChartPanel("Dependencies");
+        sourceFindingsChart = new PieChartPanel("Source Findings");
+        automationChart = new PieChartPanel("Automation");
+
+        panel.add(compatibilityChart);
+        panel.add(sourceFindingsChart);
+        panel.add(automationChart);
+
+        return panel;
+    }
+
+    /**
+     * Refreshes the three summary pie charts with current scan data.
+     */
+    private void updateCharts() {
+        if (dashboard == null) {
+            return;
+        }
+        updateCompatibilityChart();
+        updateSourceFindingsChart();
+        updateAutomationChart();
+    }
+
+    private void showPendingDependencies() {
+        if (compatibilityChart == null || dashboard == null || dashboard.getDependencySummary() == null) {
+            return;
+        }
+        Integer totalDependencies = dashboard.getDependencySummary().getTotalDependencies();
+        int total = totalDependencies != null ? totalDependencies : 0;
+        if (total > 0) {
+            List<PieChartPanel.Slice> slices = new ArrayList<>();
+            slices.add(new PieChartPanel.Slice("Unknown", total, new Color(108, 117, 125)));
+            compatibilityChart.setSlices(slices);
+        } else {
+            compatibilityChart.setSlices(new ArrayList<>());
+        }
+    }
+
+    private void updateCompatibilityChart() {
+        DependencySummary depSummary = dashboard.getDependencySummary();
+        List<PieChartPanel.Slice> slices = new ArrayList<>();
+        if (depSummary != null) {
+            int compatible = depSummary.getJakartaCompatibleCount() != null ? depSummary.getJakartaCompatibleCount() : 0;
+            int upgrade = depSummary.getJakartaUpgradeCount() != null ? depSummary.getJakartaUpgradeCount() : 0;
+            int noJakarta = depSummary.getNoJakartaSupportCount() != null ? depSummary.getNoJakartaSupportCount() : 0;
+            int review = depSummary.getUnknownReviewCount() != null ? depSummary.getUnknownReviewCount() : 0;
+
+            if (compatible > 0) {
+                slices.add(new PieChartPanel.Slice("Compatible", compatible, DependencyStatusColors.STATUS_COMPATIBLE));
+            }
+            if (upgrade > 0) {
+                slices.add(new PieChartPanel.Slice("Upgrade Available", upgrade, DependencyStatusColors.STATUS_NEEDS_UPGRADE));
+            }
+            if (noJakarta > 0) {
+                slices.add(new PieChartPanel.Slice("No Jakarta Version", noJakarta, DependencyStatusColors.STATUS_NO_JAKARTA));
+            }
+            if (review > 0) {
+                slices.add(new PieChartPanel.Slice("Review Required", review, new Color(255, 165, 0)));
+            }
+
+            int buildToolError = depSummary.getBuildToolErrorCount() != null ? depSummary.getBuildToolErrorCount() : 0;
+
+            if (buildToolError > 0) {
+                slices.add(new PieChartPanel.Slice("Build Tool Error", buildToolError, new Color(255, 99, 132)));
+            }
+
+            int total = depSummary.getTotalDependencies() != null ? depSummary.getTotalDependencies() : 0;
+            int known = compatible + upgrade + noJakarta + review + buildToolError;
+            int unknownOrPending = Math.max(0, total - known);
+            if (unknownOrPending > 0) {
+                slices.add(new PieChartPanel.Slice("Unknown / Scan Pending", unknownOrPending, DependencyStatusColors.STATUS_UNKNOWN));
+            }
+        }
+        compatibilityChart.setSlices(slices);
+    }
+
+    private void updateSourceFindingsChart() {
+        List<PieChartPanel.Slice> slices = new ArrayList<>();
+        if (advancedScanningService != null && advancedScanningService.hasCachedResults()) {
+            AdvancedScanningService.AdvancedScanSummary summary = advancedScanningService.getCachedSummary();
+            if (summary != null) {
+                for (AdvancedScanCategory category : AdvancedScanCategory.uiTabCategories()) {
+                    int count = summary.getCount(category);
+                    if (count > 0) {
+                        slices.add(new PieChartPanel.Slice(category.getTabLabel(), count, category.getChartColor()));
+                    }
+                }
+            }
+        }
+        sourceFindingsChart.setSlices(slices);
+    }
+
+    private void updateAutomationChart() {
+        List<PieChartPanel.Slice> slices = new ArrayList<>();
+        if (advancedScanningService != null && advancedScanningService.hasCachedResults()) {
+            AdvancedScanningService.AdvancedScanSummary summary = advancedScanningService.getCachedSummary();
+            if (summary != null && summary.getTotalIssuesFound() > 0) {
+                // Transitive dependencies never have migration recipes, so exclude them from
+                // the "With/Without Recipes" automation pie chart calculation.
+                int total = summary.getTotalIssuesFound() - summary.getTransitiveDependencyCount();
+                int withRecipes = getIssuesWithMatchingRecipes(summary);
+                int withoutRecipes = total - withRecipes;
+
+                if (withRecipes > 0) {
+                    slices.add(new PieChartPanel.Slice("With Recipes", withRecipes, new Color(40, 167, 69)));
+                }
+                if (withoutRecipes > 0) {
+                    slices.add(new PieChartPanel.Slice("Without Recipes", withoutRecipes, new Color(220, 53, 69)));
+                }
+            }
+        }
+        automationChart.setSlices(slices);
     }
 
     /**
@@ -1059,54 +1294,20 @@ private void resetAdvancedScanCounts() {
     }
 
     /**
-     * Creates the results panel container with basic, platform, and advanced sub-panels.
+     * Creates the results panel showing the Core Vitals summary.
+     * Basic and advanced panels are still created to keep existing fields alive,
+     * but are no longer shown in the Risk tab to reduce noise.
      */
     private JPanel createResultsPanel() {
-        JPanel panel = new JBPanel<>(new GridBagLayout());
-        panel.setBorder(BorderFactory.createCompoundBorder(
-                createTransparentTitledBorder("Comprehensive Scan Summary"),
-                BorderFactory.createEmptyBorder(10, 10, 10, 10)
-        ));
-
-        GridBagConstraints gbc = new GridBagConstraints();
-        gbc.insets = new Insets(5, 5, 5, 5);
-        gbc.fill = GridBagConstraints.BOTH;
-        gbc.anchor = GridBagConstraints.NORTHWEST;
-
-        // Top section: Basic and Platform panels side by side
-        JPanel topSection = new JBPanel<>(new GridBagLayout());
-        GridBagConstraints topGbc = new GridBagConstraints();
-        topGbc.insets = new Insets(0, 0, 0, 5);
-        topGbc.fill = GridBagConstraints.BOTH;
-        topGbc.anchor = GridBagConstraints.NORTHWEST;
-
-        // Basic Results (takes more space)
+        // Keep these initialised so updateSummary does not null-check every legacy field
         basicResultsPanel = createBasicResultsPanel();
-        topGbc.gridx = 0;
-        topGbc.gridy = 0;
-        topGbc.weightx = 0.6;
-        topGbc.weighty = 1.0;
-        topSection.add(basicResultsPanel, topGbc);
-
-        // Platform Results
-        platformResultsPanel = createPlatformResultsPanel();
-        topGbc.gridx = 1;
-        topGbc.weightx = 0.4;
-        topGbc.insets = new Insets(0, 5, 0, 0);
-        topSection.add(platformResultsPanel, topGbc);
-
-        gbc.gridx = 0; gbc.gridy = 0;
-        gbc.weightx = 1.0;
-        gbc.weighty = 0.5;
-        panel.add(topSection, gbc);
-
-        // Bottom section: Advanced Results
         advancedResultsPanel = createAdvancedResultsPanel();
-        gbc.gridy = 1;
-        gbc.weighty = 0.5;
-        gbc.insets = new Insets(10, 5, 5, 5);
-        panel.add(advancedResultsPanel, gbc);
 
+        // Only the Core Vitals panel is shown below the pie charts and dials
+        platformResultsPanel = createPlatformResultsPanel();
+
+        JPanel panel = new JBPanel<>(new BorderLayout());
+        panel.add(platformResultsPanel, BorderLayout.CENTER);
         return panel;
     }
 
@@ -1229,17 +1430,18 @@ private void resetAdvancedScanCounts() {
     }
 
     /**
-     * Creates the platform results panel showing deployment artifact counts.
+     * Creates the Core Vitals panel showing deployment artifact counts
+     * and high-level project metrics.
      */
     private JPanel createPlatformResultsPanel() {
         JPanel panel = new JBPanel<>(new BorderLayout());
         panel.setBorder(BorderFactory.createCompoundBorder(
-                createTransparentTitledBorder("Platform Scan Results"),
+                createTransparentTitledBorder("Core Vitals"),
                 BorderFactory.createEmptyBorder(10, 10, 10, 10)
         ));
         panel.setMinimumSize(new Dimension(200, 200));
 
-        JPanel platformGrid = new JBPanel<>(new GridBagLayout());
+        JPanel vitalsGrid = new JBPanel<>(new GridBagLayout());
         GridBagConstraints gbc = new GridBagConstraints();
         gbc.insets = new Insets(5, 5, 5, 5);
         gbc.anchor = GridBagConstraints.CENTER;
@@ -1248,45 +1450,45 @@ private void resetAdvancedScanCounts() {
 
         // Detected Platforms
         gbc.gridx = 0; gbc.gridy = row;
-        platformGrid.add(createKeyLabel("Detected Platforms:"), gbc);
+        vitalsGrid.add(createKeyLabel("Detected Platforms:"), gbc);
         gbc.gridx = 1;
         detectedPlatformsValue = createValueLabel("-");
-        platformGrid.add(detectedPlatformsValue, gbc);
+        vitalsGrid.add(detectedPlatformsValue, gbc);
         row++;
 
         // WAR Files
         gbc.gridx = 0; gbc.gridy = row;
-        platformGrid.add(createKeyLabel("WAR Files:"), gbc);
+        vitalsGrid.add(createKeyLabel("WAR Files:"), gbc);
         gbc.gridx = 1;
         deploymentWarCountValue = createValueLabel("0");
-        platformGrid.add(deploymentWarCountValue, gbc);
+        vitalsGrid.add(deploymentWarCountValue, gbc);
         row++;
 
         // EAR Files
         gbc.gridx = 0; gbc.gridy = row;
-        platformGrid.add(createKeyLabel("EAR Files:"), gbc);
+        vitalsGrid.add(createKeyLabel("EAR Files:"), gbc);
         gbc.gridx = 1;
         deploymentEarCountValue = createValueLabel("0");
-        platformGrid.add(deploymentEarCountValue, gbc);
+        vitalsGrid.add(deploymentEarCountValue, gbc);
         row++;
 
         // JAR Files
         gbc.gridx = 0; gbc.gridy = row;
-        platformGrid.add(createKeyLabel("JAR Files:"), gbc);
+        vitalsGrid.add(createKeyLabel("JAR Files:"), gbc);
         gbc.gridx = 1;
         deploymentJarCountValue = createValueLabel("0");
-        platformGrid.add(deploymentJarCountValue, gbc);
+        vitalsGrid.add(deploymentJarCountValue, gbc);
         row++;
 
         // Total Artifacts
         gbc.gridx = 0; gbc.gridy = row;
         JBLabel totalArtifactsLabel = createKeyLabel("Total Artifacts:");
         totalArtifactsLabel.setFont(totalArtifactsLabel.getFont().deriveFont(Font.BOLD));
-        platformGrid.add(totalArtifactsLabel, gbc);
+        vitalsGrid.add(totalArtifactsLabel, gbc);
         gbc.gridx = 1;
         totalDeploymentCountValue = createValueLabel("0");
         totalDeploymentCountValue.setFont(totalDeploymentCountValue.getFont().deriveFont(Font.BOLD));
-        platformGrid.add(totalDeploymentCountValue, gbc);
+        vitalsGrid.add(totalDeploymentCountValue, gbc);
         row++;
 
         // Separator
@@ -1294,7 +1496,7 @@ private void resetAdvancedScanCounts() {
         gbc.fill = GridBagConstraints.HORIZONTAL;
         JSeparator separator = new JSeparator();
         separator.setForeground(Color.LIGHT_GRAY);
-        platformGrid.add(separator, gbc);
+        vitalsGrid.add(separator, gbc);
         gbc.gridwidth = 1;
         gbc.fill = GridBagConstraints.NONE;
         row++;
@@ -1303,13 +1505,72 @@ private void resetAdvancedScanCounts() {
         gbc.gridx = 0; gbc.gridy = row;
         JBLabel platformTotalLabel = createKeyLabel("Platform Issues:");
         platformTotalLabel.setFont(platformTotalLabel.getFont().deriveFont(Font.BOLD));
-        platformGrid.add(platformTotalLabel, gbc);
+        vitalsGrid.add(platformTotalLabel, gbc);
         gbc.gridx = 1;
         totalPlatformArtifactsValue = createValueLabel("0");
         totalPlatformArtifactsValue.setFont(totalPlatformArtifactsValue.getFont().deriveFont(Font.BOLD));
-        platformGrid.add(totalPlatformArtifactsValue, gbc);
+        vitalsGrid.add(totalPlatformArtifactsValue, gbc);
+        row++;
 
-        panel.add(platformGrid, BorderLayout.CENTER);
+        // Project Health section
+        gbc.gridx = 0; gbc.gridy = row; gbc.gridwidth = 2;
+        gbc.fill = GridBagConstraints.HORIZONTAL;
+        JSeparator projectSeparator = new JSeparator();
+        projectSeparator.setForeground(Color.LIGHT_GRAY);
+        vitalsGrid.add(projectSeparator, gbc);
+        gbc.gridwidth = 1;
+        gbc.fill = GridBagConstraints.NONE;
+        row++;
+
+        // Project Files
+        gbc.gridx = 0; gbc.gridy = row;
+        vitalsGrid.add(createKeyLabel("Project Files:"), gbc);
+        gbc.gridx = 1;
+        coreVitalsProjectFilesValue = createValueLabel("-");
+        vitalsGrid.add(coreVitalsProjectFilesValue, gbc);
+        row++;
+
+        // Test Files
+        gbc.gridx = 0; gbc.gridy = row;
+        vitalsGrid.add(createKeyLabel("Test Files:"), gbc);
+        gbc.gridx = 1;
+        coreVitalsTestFilesValue = createValueLabel("-");
+        vitalsGrid.add(coreVitalsTestFilesValue, gbc);
+        row++;
+
+        // Test Coverage
+        gbc.gridx = 0; gbc.gridy = row;
+        vitalsGrid.add(createKeyLabel("Test Coverage:"), gbc);
+        gbc.gridx = 1;
+        coreVitalsTestCoverageValue = createValueLabel("-");
+        vitalsGrid.add(coreVitalsTestCoverageValue, gbc);
+        row++;
+
+        // Total Dependencies
+        gbc.gridx = 0; gbc.gridy = row;
+        vitalsGrid.add(createKeyLabel("Total Dependencies:"), gbc);
+        gbc.gridx = 1;
+        coreVitalsTotalDependenciesValue = createValueLabel("-");
+        vitalsGrid.add(coreVitalsTotalDependenciesValue, gbc);
+        row++;
+
+        // Organisational Dependencies
+        gbc.gridx = 0; gbc.gridy = row;
+        vitalsGrid.add(createKeyLabel("Organisational Deps:"), gbc);
+        gbc.gridx = 1;
+        coreVitalsOrganisationalDepsValue = createValueLabel("0");
+        vitalsGrid.add(coreVitalsOrganisationalDepsValue, gbc);
+        row++;
+
+        // Internal Modules
+        gbc.gridx = 0; gbc.gridy = row;
+        vitalsGrid.add(createKeyLabel("Internal Modules:"), gbc);
+        gbc.gridx = 1;
+        coreVitalsInternalModulesValue = createValueLabel("-");
+        vitalsGrid.add(coreVitalsInternalModulesValue, gbc);
+        row++;
+
+        panel.add(vitalsGrid, BorderLayout.CENTER);
         return panel;
     }
 
@@ -1432,76 +1693,48 @@ private void resetAdvancedScanCounts() {
             return;
         }
 
-        // Calculate confidence score (percentage of dependencies with known Jakarta status)
-        int confidenceScore = calculateConfidenceScore();
-        confidenceGauge.setScore(confidenceScore);
+        // Calculate test-coverage confidence for the risk dial and data confidence for the others
+        int riskConfidence = calculateRiskConfidence();
+        int dataConfidence = calculateDataConfidence();
 
-        // Calculate migration risk score (using RiskScoringService)
-        RiskScoringService riskScoringService = RiskScoringService.getInstance();
-        Map<String, List<RiskScoringService.RiskFinding>> scanFindings = new HashMap<>();
-        Map<String, Integer> depIssues = new HashMap<>();
-        
-        // Build dependency issues map (excluding jakarta-compatible dependencies)
-        DependencySummary depSummary = dashboard.getDependencySummary();
-        if (depSummary != null) {
-            int noSupport = depSummary.getNoJakartaSupportCount() != null ? depSummary.getNoJakartaSupportCount() : 0;
-            int blockers = depSummary.getBlockerDependencies() != null ? depSummary.getBlockerDependencies() : 0;
-            int affected = depSummary.getAffectedDependencies() != null ? depSummary.getAffectedDependencies() : 0;
-            int transitiveDeps = depSummary.getTransitiveDependencies() != null ? depSummary.getTransitiveDependencies() : 0;
-            int jakartaUpgrade = depSummary.getJakartaUpgradeCount() != null ? depSummary.getJakartaUpgradeCount() : 0;
+        // Calculate complexity score from scan findings and project size
+        int complexityScore = calculateComplexityScore();
+        complexityGauge.setScore(complexityScore);
+        complexityGauge.setConfidence(dataConfidence);
+        lastComplexityScore = complexityScore;
 
-            // Merge blocker and no_jakarta_upgrade into single category
-            int mergedNoUpgrade = noSupport + blockers;
-            if (mergedNoUpgrade > 0) {
-                depIssues.put("noJakartaUpgrade", mergedNoUpgrade * 25);
-            }
-            if (affected > 0) {
-                depIssues.put("directDependency", affected * 10);
-            }
-            if (transitiveDeps > 0) {
-                depIssues.put("transitiveDependency", (int) Math.round(transitiveDeps * 0.1));
-            }
-        }
-        
-        // Note: Scan findings excluded from risk calculation per new formula
-        // Calculate risk score without scan findings and validation confidence
-        int totalFileCount = getTotalFileCount();
-        int testFileCount = getTestFileCount();
-        double platformRiskScore = getPlatformRiskScore();
-        // Estimate integration tests and critical modules (simplified for now)
-        int integrationTestCount = estimateIntegrationTestCount();
-        int criticalModulesTested = estimateCriticalModulesTested();
-        
-        // Pass empty scan findings to exclude them from calculation
-        RiskScoringService.RiskScore riskScore = riskScoringService.calculateRiskScore(
-            new HashMap<>(), // Empty scan findings - excluded from risk calculation
-            depIssues, 
-            totalFileCount, 
-            platformRiskScore, 
-            testFileCount, 
-            integrationTestCount, 
-            criticalModulesTested
-        );
-        int newScore = (int) Math.round(riskScore.totalScore());
-        
+        // Calculate 33/33/33 risk score from test coverage, project maturity, and no-upgrade artifacts
+        int coverageRisk = 100 - riskConfidence;
+        int projectMaturityRisk = calculateProjectMaturityRisk();
+        int noUpgradeRisk = calculateNoUpgradeRisk();
+        int risk = (coverageRisk + projectMaturityRisk + noUpgradeRisk) / 3;
+        lastRiskScore = risk;
+
         // Only update gauge if score actually changed
-        if (lastCalculatedRiskScore == null || !lastCalculatedRiskScore.equals(newScore)) {
-            lastCalculatedRiskScore = newScore;
-            migrationRiskGauge.setScore(newScore);
+        if (lastCalculatedRiskScore == null || !lastCalculatedRiskScore.equals(risk)) {
+            lastCalculatedRiskScore = risk;
+            migrationRiskGauge.setScore(risk);
         }
+        migrationRiskGauge.setConfidence(riskConfidence);
 
-        // Calculate migration effort score (combining automation potential and test coverage)
+        // Calculate migration effort score
         int effortScore = calculateEffortScore();
         effortScoreGauge.setScore(effortScore);
+        effortScoreGauge.setConfidence(calculateEffortConfidence());
 
-        // Calculate enhanced validation confidence using test coverage analysis
-        int validationConfidenceScore = calculateEnhancedValidationConfidence(riskScore);
-        
+        // Calculate automation level (percentage of issues that CAN be automated)
+        lastAutomationScore = 100 - calculateAutomationScore();
 
         // Update explanation panels with current data and colors
         updateRiskExplanation();
         updateEffortExplanation();
         updateConfidenceExplanation();
+
+        // Refresh summary pie charts
+        updateCharts();
+
+        // Update the dial-based CTA warning
+        updateCtaWarning();
         
     }
 
@@ -1595,9 +1828,9 @@ private void resetAdvancedScanCounts() {
 
         DependencySummary depSummary = dashboard.getDependencySummary();
 
-        // Get values for effort factors
+        // Get values for effort factors (use cached file counts to avoid EDT block)
         int recipesWithMatches = getRecipesWithMatchesCount();
-        int projectFiles = getTotalFileCount();
+        int projectFiles = cachedTotalFileCount >= 0 ? cachedTotalFileCount : 0;
         int orgDeps = depSummary != null && depSummary.getOrganisationalDependencies() != null
             ? depSummary.getOrganisationalDependencies() : 0;
 
@@ -1723,7 +1956,7 @@ private void resetAdvancedScanCounts() {
         double testCoverage = calculateTestCoverageEstimate();
         int integrationTestCount = estimateIntegrationTestCount();
         int criticalModulesTested = estimateCriticalModulesTested();
-        int totalFiles = getTotalFileCount();
+        int totalFiles = cachedTotalFileCount >= 0 ? cachedTotalFileCount : 0;
 
         // Unit test coverage below threshold (threshold 70%)
         int unitTestCoverageValue = (int) Math.round(testCoverage);
@@ -1770,10 +2003,7 @@ private void resetAdvancedScanCounts() {
         AdvancedScanningService.AdvancedScanSummary summary = advancedScanningService.getCachedSummary();
         if (summary == null) return 0;
 
-        // Sum all source code related scan issues
-        return summary.getJpaCount() + summary.getBeanValidationCount() + summary.getServletJspCount()
-            + summary.getCdiInjectionCount() + summary.getRestSoapCount() + summary.getDeprecatedApiCount()
-            + summary.getSecurityApiCount() + summary.getJmsMessagingCount();
+        return summary.getTotalSourceIssues();
     }
 
     /**
@@ -1786,8 +2016,7 @@ private void resetAdvancedScanCounts() {
         AdvancedScanningService.AdvancedScanSummary summary = advancedScanningService.getCachedSummary();
         if (summary == null) return 0;
 
-        // Sum all config related scan issues
-        return summary.getBuildConfigCount() + summary.getConfigFileCount();
+        return summary.getTotalConfigIssues();
     }
 
     /**
@@ -1830,8 +2059,8 @@ private void resetAdvancedScanCounts() {
                 }
             }
 
-            // Update project size (total file count)
-            int totalFiles = getTotalFileCount();
+            // Update project size (total file count, use cached value)
+            int totalFiles = cachedTotalFileCount >= 0 ? cachedTotalFileCount : 0;
             projectSizeValue.setText(String.valueOf(totalFiles));
             projectSizeValue.setForeground(totalFiles > 0 ? new Color(100, 100, 200) : Color.GRAY);
 
@@ -1963,7 +2192,53 @@ private void resetAdvancedScanCounts() {
                     detectedPlatformsValue.setForeground(Color.GRAY);
                 }
             }
+
+            updateCoreVitals(depSummary);
         });
+    }
+
+    /**
+     * Updates the Core Vitals project-level metric labels.
+     */
+    private void updateCoreVitals(DependencySummary depSummary) {
+        int totalFiles = cachedTotalFileCount >= 0 ? cachedTotalFileCount : 0;
+        int testFiles = cachedTestFileCount >= 0 ? cachedTestFileCount : 0;
+        int moduleCount = cachedModuleCount >= 0 ? cachedModuleCount : 0;
+
+        // Project Files
+        coreVitalsProjectFilesValue.setText(String.valueOf(totalFiles));
+        coreVitalsProjectFilesValue.setForeground(totalFiles > 0 ? new Color(100, 100, 200) : Color.GRAY);
+
+        // Test files and coverage (only if known)
+        if (testFiles >= 0) {
+            coreVitalsTestFilesValue.setText(String.valueOf(testFiles));
+            coreVitalsTestFilesValue.setForeground(testFiles > 0 ? new Color(100, 100, 200) : Color.GRAY);
+
+            int coverage = (int) Math.round(calculateTestCoverageEstimate());
+            coreVitalsTestCoverageValue.setText(coverage + "%");
+            coreVitalsTestCoverageValue.setForeground(getColorForMetric(coverage, new int[]{30, 50, 70}, true));
+        } else {
+            coreVitalsTestFilesValue.setText("-");
+            coreVitalsTestFilesValue.setForeground(Color.GRAY);
+            coreVitalsTestCoverageValue.setText("-");
+            coreVitalsTestCoverageValue.setForeground(Color.GRAY);
+        }
+
+        // Total dependencies
+        int totalDeps = depSummary != null && depSummary.getTotalDependencies() != null
+                ? depSummary.getTotalDependencies() : 0;
+        coreVitalsTotalDependenciesValue.setText(String.valueOf(totalDeps));
+        coreVitalsTotalDependenciesValue.setForeground(totalDeps > 0 ? new Color(100, 100, 200) : Color.GRAY);
+
+        // Organisational dependencies
+        int orgDeps = depSummary != null && depSummary.getOrganisationalDependencies() != null
+                ? depSummary.getOrganisationalDependencies() : 0;
+        coreVitalsOrganisationalDepsValue.setText(String.valueOf(orgDeps));
+        coreVitalsOrganisationalDepsValue.setForeground(orgDeps > 0 ? Color.ORANGE : Color.GREEN);
+
+        // Internal modules / projects
+        coreVitalsInternalModulesValue.setText(moduleCount > 0 ? String.valueOf(moduleCount) : "-");
+        coreVitalsInternalModulesValue.setForeground(moduleCount > 0 ? new Color(100, 100, 200) : Color.GRAY);
     }
 
     // ==================== Helper Methods ====================
@@ -2023,16 +2298,11 @@ private void resetAdvancedScanCounts() {
     }
 
     /**
-     * Calculates the migration effort score (0-100) based on four factors:
-     * 1. Scan findings (25%): logarithmic scale based on total scan findings
-     * 2. Jakarta dependencies to upgrade (25%): jakartaUpgrade count
-     * 3. Automation potential (25%): percentage of scan issues that have matching refactor recipes
-     * 4. Project size (25%): total file count
-     *
-     * Lower score = easier migration (fewer findings, better automation, smaller project)
-     * Higher score = harder migration (more findings, less automation, larger project)
-     *
-     * Weights are loaded from risk-scoring.yaml configuration.
+     * Calculates the migration effort score (0-100) based on source findings that
+     * require refactor changes, dependencies requiring upgrades, and overall project size.
+     * CI/CD, Docker and CLI scripts each reduce the total by a dynamic percentage.
+     * A high test-file-to-project-files ratio reduces the score; a lack of test
+     * coverage increases it.
      *
      * @return Effort score from 0 to 100
      */
@@ -2041,69 +2311,39 @@ private void resetAdvancedScanCounts() {
             return 0;
         }
 
-        // Load weights from configuration
-        RiskScoringService riskScoringService = RiskScoringService.getInstance();
-        RiskScoringConfig config = riskScoringService.getRiskScoringConfig();
-        
-        // Check for conditional weighting based on major version changes
-        boolean hasJavaMajorVersionChange = hasJavaMajorVersionChange();
-        boolean hasAppserverPlatformChange = hasAppserverPlatformChange();
-        
-        // Base weights from YAML
-        double scanFindingsWeight = 0.20;
-        double jakartaUpgradeWeight = 0.20;
-        double dockerfilesWeight = 0.15;
-        double cicdScriptsWeight = 0.15;
-        double automationWeight = 0.15;
-        double projectSizeWeight = 0.15;
-        
-        // Apply conditional weighting if major version changes detected
-        if (hasJavaMajorVersionChange || hasAppserverPlatformChange) {
-            // Use conditional weights (5% each for Docker and CI/CD scripts)
-            dockerfilesWeight = 0.05;
-            cicdScriptsWeight = 0.05;
-            // Reduce other weights to accommodate the conditional weights
-            automationWeight = 0.175; // (0.20 - 0.05 - 0.05) = 0.10
-            projectSizeWeight = 0.175; // (0.20 - 0.05 - 0.05) = 0.10
-        } else {
-            // Normal case: use 0 weight for Docker and CI/CD scripts
-            dockerfilesWeight = 0.0;
-            cicdScriptsWeight = 0.0;
-            // Use normal weights for other factors
-            automationWeight = 0.20;
-            projectSizeWeight = 0.20;
+        // Base effort from project size, refactor findings and dependency upgrades
+        int projectSizeScore = calculateProjectSizeScore(10000);
+        int scanFindingsScore = calculateScanFindingsScore();
+        int jakartaUpgradeScore = calculateJakartaUpgradeScore();
+
+        double base = scanFindingsScore * 0.50
+            + projectSizeScore * 0.20
+            + jakartaUpgradeScore * 0.30;
+
+        // CI/CD, Docker and CLI each reduce total effort by a dynamic percentage
+        DeploymentFileSummary d = getDeploymentFileSummary();
+        double afterCicd = base * (1.0 - (d.cicd() / 100.0) * 0.20);
+        double afterDocker = afterCicd * (1.0 - (d.docker() / 100.0) * 0.15);
+        double afterCli = afterDocker * (1.0 - (d.cli() / 100.0) * 0.10);
+
+        // Test coverage can either reduce or inflate effort
+        double testFactor = calculateTestEffortFactor();
+
+        int combined = (int) Math.round(afterCli * testFactor);
+        return Math.max(0, Math.min(100, combined));
+    }
+
+    private double calculateTestEffortFactor() {
+        int totalFiles = cachedTotalFileCount >= 0 ? cachedTotalFileCount : 0;
+        int testFiles = cachedTestFileCount >= 0 ? cachedTestFileCount : 0;
+
+        if (totalFiles == 0 || testFiles == 0) {
+            return 1.50; // no test coverage increases effort by 50%
         }
 
-        // Calculate scan findings score (logarithmic scale)
-        int scanFindingsScore = calculateScanFindingsScore();
-
-        // Calculate jakarta upgrade dependencies score
-        int jakartaUpgradeScore = calculateJakartaUpgradeScore();
-        
-        // Calculate Docker files score
-        int dockerfilesScore = calculateDockerfilesScore();
-        
-        // Calculate CI/CD scripts score
-        int cicdScriptsScore = calculateCicdScriptsScore();
-
-        // Calculate automation score (percentage of issues WITHOUT recipe matches)
-        int automationScore = calculateAutomationScore();
-
-        // Calculate project size score (larger projects = higher effort)
-        int projectSizeScore = calculateProjectSizeScore(10000); // Use fixed threshold
-
-        // Combine scores using new weights
-        int combinedScore = (int) Math.round(
-            (scanFindingsScore * scanFindingsWeight) +
-            (jakartaUpgradeScore * jakartaUpgradeWeight) +
-            (dockerfilesScore * dockerfilesWeight) +
-            (cicdScriptsScore * cicdScriptsWeight) +
-            (automationScore * automationWeight) +
-            (projectSizeScore * projectSizeWeight)
-        );
-
-        // Ensure score is within 0-100 range
-        return Math.max(0, Math.min(100, combinedScore));
+        double testRatio = Math.min(1.0, testFiles / (double) totalFiles);
+        // 0% coverage -> 1.5 (50% increase), 100% coverage -> 0.5 (50% reduction)
+        return 1.5 - testRatio;
     }
 
     /**
@@ -2142,22 +2382,13 @@ private void resetAdvancedScanCounts() {
      * @return Project size score from 0 to 100
      */
     private int calculateProjectSizeScore(int maxThreshold) {
-        if (dashboard == null || dashboard.getDependencySummary() == null) {
-            return 0;
+        if (cachedTotalFileCount <= 0) {
+            return 0; // No file count cached yet = low effort for now
         }
 
-        DependencySummary depSummary = dashboard.getDependencySummary();
-        int totalFiles = depSummary.getTotalDependencies() != null
-            ? depSummary.getTotalDependencies()
-            : 0;
-
-        if (totalFiles == 0) {
-            return 0; // No files = low effort
-        }
-
-        // Calculate score: proportional to file count, capped at threshold
+        // Calculate score: proportional to project file count, capped at threshold
         // Score = min(totalFiles / maxThreshold, 1.0) * 100
-        double ratio = Math.min(totalFiles / (double) maxThreshold, 1.0);
+        double ratio = Math.min(cachedTotalFileCount / (double) maxThreshold, 1.0);
         return (int) Math.round(ratio * 100);
     }
 
@@ -2238,6 +2469,109 @@ private void resetAdvancedScanCounts() {
     }
 
     /**
+     * Calculates the migration complexity score (0-100) based on the number of
+     * advanced scan findings and the project size. This is a proxy for how
+     * difficult the migration is to fully automate.
+     *
+     * @return Complexity score from 0 to 100
+     */
+    private int calculateComplexityScore() {
+        int projectSizeScore = calculateProjectSizeScore(10000);
+        DeploymentFileSummary d = getDeploymentFileSummary();
+        int artifactScore = calculateDeploymentArtifactScore();
+        int moduleAndOrgScore = calculateModuleAndOrganisationalScore();
+
+        int combined = (int) Math.round(
+            projectSizeScore * 0.35 +
+            moduleAndOrgScore * 0.25 +
+            artifactScore * 0.25 +
+            d.docker() * 0.05 +
+            d.cicd() * 0.05 +
+            d.cli() * 0.05
+        );
+        return Math.max(0, Math.min(100, combined));
+    }
+
+    /**
+     * Calculates how confident we are in the data behind the complexity dial.
+     */
+    private int calculateDataConfidence() {
+        boolean hasProjectData = cachedTotalFileCount >= 0 && dashboard != null && dashboard.getDependencySummary() != null;
+        int base = hasProjectData ? 85 : 45;
+        return Math.max(0, Math.min(100, base - calculateScanReliabilityPenalty()));
+    }
+
+    /**
+     * Calculates how confident we are in the effort dial.
+     * Confidence is a dynamic 0-100 range built from deployment evidence and test coverage.
+     */
+    private int calculateEffortConfidence() {
+        DeploymentFileSummary d = getDeploymentFileSummary();
+        int totalFiles = cachedTotalFileCount >= 0 ? cachedTotalFileCount : 0;
+        int testFiles = cachedTestFileCount >= 0 ? cachedTestFileCount : 0;
+
+        int deploymentEvidence = (d.docker() + d.cicd() + d.cli()) / 3;
+        boolean testKnown = totalFiles > 0 && cachedTestFileCount >= 0;
+        int testEvidence = testKnown
+            ? (int) Math.round((testFiles / (double) totalFiles) * 100)
+            : 0;
+
+        int base = 30;
+        int confidence = base + deploymentEvidence / 2 + testEvidence / 2;
+        if (dashboard != null && dashboard.getDependencySummary() != null) {
+            confidence += 10;
+        }
+        if (!testKnown) {
+            confidence -= 25; // unknown test coverage lowers confidence
+        }
+        confidence -= calculateScanReliabilityPenalty();
+        return Math.max(0, Math.min(100, confidence));
+    }
+
+    /**
+     * Calculates the confidence in the risk dial based on test coverage.
+     * If no JaCoCo reports are present, the confidence is capped low because
+     * we only have a rough estimate from test file counts.
+     */
+    private int calculateRiskConfidence() {
+        int confidence;
+        if (project == null || project.getBasePath() == null) {
+            confidence = 30;
+        } else {
+            try {
+                var analysis = enhancedTestCoverageService.analyzeTestCoverage(
+                    project.getBasePath(), collectMigrationIssues());
+                int coverageConfidence = (int) Math.round(analysis.validationConfidenceScore);
+                if (!hasJaCoCoReports(project.getBasePath())) {
+                    confidence = Math.min(coverageConfidence, 30);
+                } else {
+                    confidence = coverageConfidence;
+                }
+            } catch (Exception e) {
+                LOG.warn("Failed to calculate coverage confidence", e);
+                confidence = 30;
+            }
+        }
+        return Math.max(0, Math.min(100, confidence - calculateScanReliabilityPenalty()));
+    }
+
+    /**
+     * Detects the presence of JaCoCo coverage reports in the project.
+     */
+    private boolean hasJaCoCoReports(String basePath) {
+        try (var stream = Files.walk(Path.of(basePath), 3)) {
+            return stream.anyMatch(path -> {
+                String name = path.getFileName().toString().toLowerCase();
+                return name.startsWith("jacoco") &&
+                    (name.endsWith(".exec") || name.endsWith(".xml") || name.endsWith(".csv"));
+            });
+        } catch (Exception e) {
+            LOG.warn("Failed to search for JaCoCo reports", e);
+            return false;
+        }
+    }
+
+    /**
      * Calculates the jakarta upgrade dependencies score.
      * More dependencies needing upgrade = higher effort.
      *
@@ -2303,43 +2637,7 @@ private void resetAdvancedScanCounts() {
         if (summary == null) {
             return 0;
         }
-
-        int issuesWithRecipes = 0;
-
-        // Map of scan types to their recipe availability
-        // These scan types have matching recipes in ScanRecipeRecommendationServiceImpl.SCAN_TO_RECIPE_MAPPING
-        Map<String, Integer> scanTypeCounts = new HashMap<>();
-        scanTypeCounts.put("jpa", summary.getJpaCount());
-        scanTypeCounts.put("beanValidation", summary.getBeanValidationCount());
-        scanTypeCounts.put("servletJsp", summary.getServletJspCount());
-        scanTypeCounts.put("cdiInjection", summary.getCdiInjectionCount());
-        scanTypeCounts.put("restSoap", summary.getRestSoapCount());
-        scanTypeCounts.put("securityApi", summary.getSecurityApiCount());
-        scanTypeCounts.put("jmsMessaging", summary.getJmsMessagingCount());
-        scanTypeCounts.put("buildConfig", summary.getBuildConfigCount());
-        scanTypeCounts.put("configFiles", summary.getConfigFileCount());
-        scanTypeCounts.put("deprecatedApi", summary.getDeprecatedApiCount());
-        scanTypeCounts.put("transitiveDependency", summary.getTransitiveDependencyCount());
-
-        // Scan types with matching recipes (from ScanRecipeRecommendationServiceImpl.SCAN_TO_RECIPE_MAPPING)
-        // These scan types have recipes available, so their issues can be automated
-        String[] scanTypesWithRecipes = {
-            "jpa", "beanValidation", "servletJsp", "cdiInjection", "restSoap",
-            "securityApi", "jmsMessaging", "buildConfig", "configFiles", "deprecatedApi"
-        };
-
-        // Count issues that have matching recipes
-        for (String scanType : scanTypesWithRecipes) {
-            Integer count = scanTypeCounts.get(scanType);
-            if (count != null && count > 0) {
-                issuesWithRecipes += count;
-            }
-        }
-
-        // For transitive dependencies and other scans without direct recipes,
-        // we don't count them as having recipe matches
-
-        return issuesWithRecipes;
+        return summary.getTotalIssuesWithRecipes();
     }
 
     private int calculateEffortWeeks() {
@@ -2375,12 +2673,14 @@ private void resetAdvancedScanCounts() {
                 }
 
                 // Calculate risk score with test coverage parameters
-                int testFileCount = getTestFileCount();
+                int testFileCount = cachedTestFileCount >= 0 ? cachedTestFileCount : 0;
                 int integrationTestCount = estimateIntegrationTestCount();
                 int criticalModulesTested = estimateCriticalModulesTested();
+                Map<String, Integer> deploymentArtifacts = getDeploymentArtifacts();
+                int moduleCount = cachedModuleCount >= 0 ? cachedModuleCount : 0;
                 RiskScoringService.RiskScore currentScore = riskScoringService.calculateRiskScore(
-                    scanFindings, depIssues, getTotalFileCount(), getPlatformRiskScore(),
-                    testFileCount, integrationTestCount, criticalModulesTested);
+                    scanFindings, depIssues, cachedTotalFileCount >= 0 ? cachedTotalFileCount : 0, getPlatformRiskScore(),
+                    testFileCount, integrationTestCount, criticalModulesTested, deploymentArtifacts, moduleCount);
                 currentRiskScore = currentScore.totalScore();
             } catch (Exception e) {
                 LOG.warn("Could not calculate current risk score for effort calculation: " + e.getMessage());
@@ -2611,8 +2911,8 @@ private void resetAdvancedScanCounts() {
      * - 100:1 ratio (1% test files) = 10% coverage
      */
     private double calculateTestCoverageEstimate() {
-        int totalFiles = getTotalFileCount();
-        int testFiles = getTestFileCount();
+        int totalFiles = cachedTotalFileCount >= 0 ? cachedTotalFileCount : 0;
+        int testFiles = cachedTestFileCount >= 0 ? cachedTestFileCount : 0;
 
         if (totalFiles == 0) {
             return 0.0;
@@ -2632,7 +2932,7 @@ private void resetAdvancedScanCounts() {
      * For now, assumes 20% of test files are integration tests.
      */
     private int estimateIntegrationTestCount() {
-        int testFiles = getTestFileCount();
+        int testFiles = cachedTestFileCount >= 0 ? cachedTestFileCount : 0;
         return (int) Math.round(testFiles * 0.2);
     }
 
@@ -2641,12 +2941,48 @@ private void resetAdvancedScanCounts() {
      * For now, assumes 30% of modules are critical and tested.
      */
     private int estimateCriticalModulesTested() {
-        int totalFiles = getTotalFileCount();
+        int totalFiles = cachedTotalFileCount >= 0 ? cachedTotalFileCount : 0;
         // Assume modules are roughly 50 files each
         int estimatedModules = Math.max(totalFiles / 50, 1);
         return (int) Math.round(estimatedModules * 0.3);
     }
     
+    /**
+     * Gets the deployment artifact counts from the platform scan result.
+     *
+     * @return Map of artifact type (jar, war, ear) to counts, or empty map if not available
+     */
+    private Map<String, Integer> getDeploymentArtifacts() {
+        try {
+            if (platformsTabComponent != null) {
+                EnhancedPlatformScanResult platformResult = platformsTabComponent.getCurrentScanResult();
+                if (platformResult != null && platformResult.getDeploymentArtifacts() != null) {
+                    return platformResult.getDeploymentArtifacts();
+                }
+            }
+        } catch (Exception e) {
+            LOG.warn("Could not retrieve deployment artifacts: " + e.getMessage());
+        }
+        return Map.of();
+    }
+
+    /**
+     * Counts the number of internal/organisation Maven and Gradle modules.
+     *
+     * @return Number of build files (pom.xml, build.gradle, build.gradle.kts) in the project
+     */
+    private int getModuleCount() {
+        try {
+            if (project != null && project.getBasePath() != null) {
+                java.nio.file.Path projectPath = java.nio.file.Paths.get(project.getBasePath());
+                return BuildFileDiscovery.discoverBuildFiles(projectPath).size();
+            }
+        } catch (Exception e) {
+            LOG.warn("Could not count project modules: " + e.getMessage());
+        }
+        return 0;
+    }
+
     /**
      * Gets the platform risk score based on platform compatibility and deployment artifacts.
      */
@@ -2780,35 +3116,161 @@ public JBLabel getSecurityApiScanCountValue() {
     }
 
     /**
+     * Calculates the complexity contribution from enterprise deployment artifacts (EAR/WAR/JAR).
+     * EARs are weighted most heavily, then WARs, then JARs.
+     */
+    private int calculateDeploymentArtifactScore() {
+        Map<String, Integer> artifacts = getDeploymentArtifacts();
+        if (artifacts == null || artifacts.isEmpty()) {
+            return 0;
+        }
+
+        int ear = artifacts.getOrDefault("ear", 0);
+        int war = artifacts.getOrDefault("war", 0);
+        int jar = artifacts.getOrDefault("jar", 0);
+
+        int points = ear * 4 + war * 2 + jar;
+        return (int) Math.min(100, points * 100 / 50.0); // 50 points -> 100
+    }
+
+    /**
+     * Calculates the combined complexity contribution from Maven/Gradle modules
+     * and organisational/internal dependencies.
+     */
+    private int calculateModuleAndOrganisationalScore() {
+        int modules = cachedModuleCount >= 0 ? cachedModuleCount : 0;
+        int orgDeps = 0;
+        if (dashboard != null && dashboard.getDependencySummary() != null) {
+            orgDeps = dashboard.getDependencySummary().getOrganisationalDependencies();
+        }
+        int combined = modules + orgDeps;
+        return (int) Math.min(100, combined * 100 / 150.0); // 150 combined -> 100
+    }
+
+    /**
+     * Reduces confidence when the scan could not complete or build tools are missing.
+     */
+    private int calculateScanReliabilityPenalty() {
+        if (advancedScanningService == null) {
+            return 30;
+        }
+
+        int penalty = 0;
+        if (!advancedScanningService.hasCachedResults()) {
+            penalty += 20; // no completed scan
+        }
+        if (!advancedScanningService.isBuildToolAvailable()) {
+            penalty += 20; // missing build tool
+        }
+        return Math.min(100, penalty);
+    }
+
+    private record DeploymentFileSummary(int docker, int cicd, int cli) {}
+
+    private DeploymentFileSummary lastDeploymentSummary;
+    private String lastDeploymentSummaryPath;
+
+    private DeploymentFileSummary getDeploymentFileSummary() {
+        if (project == null || project.getBasePath() == null) {
+            return new DeploymentFileSummary(0, 0, 0);
+        }
+        String basePath = project.getBasePath();
+        if (lastDeploymentSummary != null && basePath.equals(lastDeploymentSummaryPath)) {
+            return lastDeploymentSummary;
+        }
+
+        int[] counts = new int[3];
+        try (var stream = Files.walk(Path.of(basePath), 3)) {
+            stream.filter(Files::isRegularFile)
+                .forEach(path -> {
+                    if (isDockerFile(path)) counts[0]++;
+                    if (isCicdFile(path)) counts[1]++;
+                    if (isCliScript(path)) counts[2]++;
+                });
+        } catch (Exception e) {
+            LOG.warn("Failed to discover deployment files", e);
+        }
+
+        lastDeploymentSummary = new DeploymentFileSummary(
+            toDeploymentScore(counts[0], 10),
+            toDeploymentScore(counts[1], 15),
+            toDeploymentScore(counts[2], 20)
+        );
+        lastDeploymentSummaryPath = basePath;
+        return lastDeploymentSummary;
+    }
+
+    private int toDeploymentScore(int count, int maxThreshold) {
+        return (int) Math.min(100, count * 100 / (double) maxThreshold);
+    }
+
+    private boolean isDockerFile(Path path) {
+        String name = path.getFileName().toString().toLowerCase();
+        return name.startsWith("dockerfile")
+            || name.startsWith("docker-compose")
+            || name.endsWith(".dockerfile");
+    }
+
+    private boolean isCicdFile(Path path) {
+        String name = path.getFileName().toString().toLowerCase();
+        String unixPath = path.toString().toLowerCase().replace('\\', '/');
+        if (name.equals("jenkinsfile")
+            || name.startsWith("jenkinsfile")
+            || name.equals("gitlab-ci.yml")
+            || name.equals(".gitlab-ci.yml")
+            || name.equals("azure-pipelines.yml")) {
+            return true;
+        }
+        if (unixPath.contains("/.github/workflows/") && (name.endsWith(".yml") || name.endsWith(".yaml"))) {
+            return true;
+        }
+        return unixPath.contains("/.circleci/") && (name.endsWith(".yml") || name.endsWith(".yaml"));
+    }
+
+    private boolean isCliScript(Path path) {
+        String name = path.getFileName().toString().toLowerCase();
+        return name.endsWith(".sh")
+            || name.endsWith(".bat")
+            || name.endsWith(".cmd")
+            || name.endsWith(".ps1")
+            || name.endsWith(".zsh")
+            || name.endsWith(".bash");
+    }
+
+    /**
+     * Calculates the risk from project size once deployment maturity is considered.
+     * Large projects without CI/CD, scripting and containerisation produce the highest risk.
+     */
+    private int calculateProjectMaturityRisk() {
+        int projectSizeScore = calculateProjectSizeScore(10000);
+        DeploymentFileSummary d = getDeploymentFileSummary();
+        int deploymentMaturity = (d.docker() + d.cicd() + d.cli()) / 3;
+        return (int) Math.round(projectSizeScore * (100 - deploymentMaturity) / 100.0);
+    }
+
+    /**
+     * Calculates the risk from artifacts that have no Jakarta-compatible upgrade path.
+     */
+    private int calculateNoUpgradeRisk() {
+        if (dashboard == null || dashboard.getDependencySummary() == null) {
+            return 0;
+        }
+        DependencySummary depSummary = dashboard.getDependencySummary();
+        int noSupport = depSummary.getNoJakartaSupportCount() != null ? depSummary.getNoJakartaSupportCount() : 0;
+        int blockers = depSummary.getBlockerDependencies() != null ? depSummary.getBlockerDependencies() : 0;
+        int affected = depSummary.getAffectedDependencies() != null ? depSummary.getAffectedDependencies() : 0;
+        int transitive = depSummary.getTransitiveDependencies() != null ? depSummary.getTransitiveDependencies() : 0;
+
+        int raw = (noSupport + blockers) * 25 + affected * 10 + (int) Math.round(transitive * 0.1);
+        return Math.min(100, raw);
+    }
+
+    /**
      * Calculates Docker files score based on the number of Docker-related files found.
      * @return Docker files score from 0 to 100
      */
     private int calculateDockerfilesScore() {
-        if (advancedScanningService == null || !advancedScanningService.hasCachedResults()) {
-            return 0; // No scan results = no Docker files detected
-        }
-
-        try {
-            // Get comprehensive scan results to extract Docker file information
-            ComprehensiveScanResults scanResults = advancedScanningService.getLastScanResults();
-            if (scanResults == null) {
-                return 0;
-            }
-
-            // Count Docker-related files (Dockerfile, docker-compose.yml, etc.)
-            int dockerFileCount = 0;
-            // This would be populated from actual scan results
-            // For now, using a placeholder calculation based on available data
-            
-            // Score proportional to Docker file count, capped at 100
-            // Using a threshold where 10+ Docker files = max effort
-            int maxThreshold = 10;
-            double ratio = Math.min(dockerFileCount / (double) maxThreshold, 1.0);
-            return (int) Math.round(ratio * 100);
-        } catch (Exception e) {
-            LOG.warn("Could not calculate Docker files score: " + e.getMessage());
-            return 0;
-        }
+        return getDeploymentFileSummary().docker();
     }
 
     /**
@@ -2816,30 +3278,6 @@ public JBLabel getSecurityApiScanCountValue() {
      * @return CI/CD scripts score from 0 to 100
      */
     private int calculateCicdScriptsScore() {
-        if (advancedScanningService == null || !advancedScanningService.hasCachedResults()) {
-            return 0; // No scan results = no CI/CD scripts detected
-        }
-
-        try {
-            // Get comprehensive scan results to extract CI/CD script information
-            ComprehensiveScanResults scanResults = advancedScanningService.getLastScanResults();
-            if (scanResults == null) {
-                return 0;
-            }
-
-            // Count CI/CD-related files (.github/workflows, Jenkinsfile, azure-pipelines.yml, etc.)
-            int cicdScriptCount = 0;
-            // This would be populated from actual scan results
-            // For now, using a placeholder calculation based on available data
-            
-            // Score proportional to CI/CD script count, capped at 100
-            // Using a threshold where 15+ CI/CD scripts = max effort
-            int maxThreshold = 15;
-            double ratio = Math.min(cicdScriptCount / (double) maxThreshold, 1.0);
-            return (int) Math.round(ratio * 100);
-        } catch (Exception e) {
-            LOG.warn("Could not calculate CI/CD scripts score: " + e.getMessage());
-            return 0;
-        }
+        return getDeploymentFileSummary().cicd();
     }
 }

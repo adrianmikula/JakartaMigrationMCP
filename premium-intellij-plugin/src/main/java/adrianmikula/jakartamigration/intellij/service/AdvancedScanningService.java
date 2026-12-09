@@ -5,27 +5,28 @@ import adrianmikula.jakartamigration.advancedscanning.service.*;
 import adrianmikula.jakartamigration.advancedscanning.service.impl.DependencyTreeCommandExecutorImpl;
 import adrianmikula.jakartamigration.coderefactoring.service.RecipeService;
 import adrianmikula.jakartamigration.intellij.ui.ScanProgressListener;
-import adrianmikula.jakartamigration.intellij.util.NotificationHelper;
 import adrianmikula.jakartamigration.intellij.ui.ThrottledProgressListener;
+import adrianmikula.jakartamigration.intellij.ui.DependencyStatusColors;
+import adrianmikula.jakartamigration.intellij.util.NotificationHelper;
 import adrianmikula.jakartamigration.util.ProjectFileSystemScanner;
-import adrianmikula.jakartamigration.advancedscanning.domain.DockerCicdUsage;
-import adrianmikula.jakartamigration.advancedscanning.domain.TransitiveDependencyUsage;
-import adrianmikula.jakartamigration.intellij.ui.DashboardComponent;
-import adrianmikula.jakartamigration.intellij.model.DependencyInfo;
-import adrianmikula.jakartamigration.dependencyanalysis.domain.DependencyGraph;
-import adrianmikula.jakartamigration.advancedscanning.service.ScanRecipeRecommendationService;
-import com.intellij.openapi.diagnostic.Logger;
-
+import adrianmikula.jakartamigration.dependencyanalysis.util.GradleBuildParser;
+import adrianmikula.jakartamigration.dependencyanalysis.util.MavenPomParser;
 import adrianmikula.jakartamigration.intellij.model.DependencyInfo;
 import adrianmikula.jakartamigration.intellij.model.DependencyMigrationStatus;
 import adrianmikula.jakartamigration.dependencyanalysis.domain.Artifact;
 import adrianmikula.jakartamigration.dependencyanalysis.domain.Dependency;
 import adrianmikula.jakartamigration.dependencyanalysis.domain.DependencyGraph;
+import adrianmikula.jakartamigration.advancedscanning.service.ScanRecipeRecommendationService;
+import adrianmikula.jakartamigration.scanning.BalloonNotificationService;
+import adrianmikula.jakartamigration.scanning.orchestration.AdvancedScanningEngine;
+import adrianmikula.jakartamigration.scanning.orchestration.ScanMode;
+import com.intellij.openapi.diagnostic.Logger;
 
 import java.nio.file.Path;
 import java.nio.file.Files;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -42,7 +43,7 @@ import com.intellij.openapi.project.Project;
  * Service for performing advanced scanning using premium core engine.
  * This service provides access to the premium scanning features.
  */
-public class AdvancedScanningService {
+public class AdvancedScanningService implements AdvancedScanningEngine {
     private static final Logger LOG = Logger.getInstance(AdvancedScanningService.class);
 
     private final AdvancedScanningModule scanningModule;
@@ -54,10 +55,66 @@ public class AdvancedScanningService {
     private Path cachedProjectPath;
     private long lastScanTime;
 
+    /**
+     * Bridges a ScanProgressListener (UI layer) to a ScanProgressCallback (core engine layer).
+     * Both have the same (phase, completed, total) signature, so this is a simple delegation.
+     */
+    static ScanProgressCallback toScanProgressCallback(ScanProgressListener listener) {
+        if (listener == null) return null;
+        return (phase, completed, total) -> listener.onScanPhase(phase, completed, total);
+    }
+
+    private static ScanProgressListener toScanProgressListener(ScanProgressCallback callback) {
+        if (callback == null) return null;
+        return new ScanProgressListener() {
+            @Override
+            public void onScanPhase(String phase, int completed, int total) {
+                callback.onPhaseProgress(phase, completed, total);
+            }
+
+            @Override
+            public void onScanComplete() {
+                // No-op
+            }
+
+            @Override
+            public void onScanError(Exception error) {
+                // No-op
+            }
+
+            @Override
+            public void onScanPartial() {
+                // No-op
+            }
+
+            @Override
+            public void onSubScanComplete(String scanType, int resultCount) {
+                // No-op
+            }
+        };
+    }
+
+    @Override
+    public adrianmikula.jakartamigration.advancedscanning.domain.ComprehensiveScanResults runAdvancedScans(Path projectPath, ScanMode mode, ScanProgressCallback progressCallback) {
+        ScanProgressListener listener = toScanProgressListener(progressCallback);
+        if (mode == ScanMode.QUICK) {
+            scanAllExcludingTransitive(projectPath, listener);
+        } else {
+            scanAll(projectPath, listener);
+        }
+        return getLastScanResults();
+    }
+
     private static final long CACHE_VALIDITY_MS = 5 * 60 * 1000; // 5 minutes
     
     // Memory optimization: Limit parallel scanning to prevent OOM
     private static final int MAX_PARALLEL_SCANS = 2;
+    
+    // Discovery + the 16 individual advanced scans (used for progress bar updates)
+    private static final int TOTAL_ADVANCED_SCAN_STEPS = 17;
+    
+    // Quick scan excludes transitive dependency analysis
+    private static final int TOTAL_QUICK_SCAN_STEPS = 16;
     
     // Use a bounded thread pool to control memory usage
     private final java.util.concurrent.ExecutorService scanExecutor = java.util.concurrent.Executors
@@ -68,7 +125,13 @@ public class AdvancedScanningService {
     private static final long NOTIFICATION_DEDUPLICATION_MS = 5 * 60 * 1000; // 5 minutes
 
     public AdvancedScanningService(RecipeService recipeService, Project project) {
-        this.scanningModule = new AdvancedScanningModule(recipeService);
+        // Wire IntelliJ notification balloon into the core engine
+        BalloonNotificationService balloonService = new BalloonNotificationService((title, message) -> {
+            if (project != null) {
+                NotificationHelper.showWarning(project, title, message);
+            }
+        });
+        this.scanningModule = new AdvancedScanningModule(recipeService, balloonService);
         this.thirdPartyLibScanner = scanningModule.getThirdPartyLibScanner();
         this.project = project;
 
@@ -88,10 +151,8 @@ public class AdvancedScanningService {
      * Checks if Maven or Gradle is available on the system.
      * @return true if at least one build tool is available
      */
-    private boolean isBuildToolAvailable() {
-        boolean mavenAvailable = DependencyTreeCommandExecutorImpl.isMavenAvailable();
-        boolean gradleAvailable = DependencyTreeCommandExecutorImpl.isGradleAvailable();
-        return mavenAvailable || gradleAvailable;
+    public boolean isBuildToolAvailable() {
+        return isMavenAvailable() || isGradleAvailable();
     }
 
     /**
@@ -166,18 +227,24 @@ public class AdvancedScanningService {
             
             if (availableMemory < 100 * 1024 * 1024) {
                 LOG.info("Low memory detected, running scans sequentially");
-                return runScansSequentially(projectPath, progressListener);
+                return runScansSequentially(projectPath, progressListener, true);
             }
             
             // Discover all files once per category
+            java.util.concurrent.atomic.AtomicInteger completedSteps = new java.util.concurrent.atomic.AtomicInteger(0);
+            if (progressListener != null) {
+                progressListener.onScanPhase("Advanced Scans", completedSteps.get(), TOTAL_ADVANCED_SCAN_STEPS);
+            }
+            
             Map<FileCategory, List<Path>> allFiles = discoverAllFilesOnce(projectPath);
+            if (progressListener != null) {
+                progressListener.onScanPhase("Advanced Scans", completedSteps.incrementAndGet(), TOTAL_ADVANCED_SCAN_STEPS);
+            }
             
             java.util.List<CompletableFuture<?>> futures = new java.util.ArrayList<>();
             
             LOG.info("=== Starting Batch 1: Core Scans ===");
-            if (progressListener != null) {
-                progressListener.onScanPhase("Advanced Scans (Batch 1/3)", 0, 3);
-            }
+            // Progress updated after batch 1 completes
             
             CompletableFuture<ProjectScanResult<FileScanResult<JpaAnnotationUsage>>> jpaFuture = CompletableFuture
                     .supplyAsync(() -> {
@@ -189,6 +256,7 @@ public class AdvancedScanningService {
                                 .sum();
                             progressListener.onSubScanComplete("JPA", totalFindings);
                         }
+                        reportStepProgress(progressListener, completedSteps);
                         return result;
                     }, scanExecutor);
             CompletableFuture<ProjectScanResult<FileScanResult<JavaxUsage>>> bvFuture = CompletableFuture
@@ -201,6 +269,7 @@ public class AdvancedScanningService {
                                 .sum();
                             progressListener.onSubScanComplete("Bean Validation", totalFindings);
                         }
+                        reportStepProgress(progressListener, completedSteps);
                         return result;
                     }, scanExecutor);
             CompletableFuture<ProjectScanResult<FileScanResult<ServletJspUsage>>> sjFuture = CompletableFuture
@@ -213,6 +282,7 @@ public class AdvancedScanningService {
                                 .sum();
                             progressListener.onSubScanComplete("Servlet/JSP", totalFindings);
                         }
+                        reportStepProgress(progressListener, completedSteps);
                         return result;
                     }, scanExecutor);
             CompletableFuture<ProjectScanResult<FileScanResult<JavaxUsage>>> cdiFuture = CompletableFuture
@@ -225,15 +295,14 @@ public class AdvancedScanningService {
                                 .sum();
                             progressListener.onSubScanComplete("CDI Injection", totalFindings);
                         }
+                        reportStepProgress(progressListener, completedSteps);
                         return result;
                     }, scanExecutor);
              
             CompletableFuture.allOf(jpaFuture, bvFuture, sjFuture, cdiFuture).join();
             LOG.info("Batch 1 completed");
              
-            if (progressListener != null) {
-                progressListener.onScanPhase("Advanced Scans (Batch 2/3)", 1, 3);
-            }
+            // Progress updated after batch 2 completes
              
             CompletableFuture<ProjectScanResult<FileScanResult<BuildConfigUsage>>> bcFuture = CompletableFuture
                     .supplyAsync(() -> {
@@ -244,6 +313,7 @@ public class AdvancedScanningService {
                                 .sum();
                             progressListener.onSubScanComplete("Build Config", totalFindings);
                         }
+                        reportStepProgress(progressListener, completedSteps);
                         return result;
                     }, scanExecutor);
             CompletableFuture<ProjectScanResult<FileScanResult<JavaxUsage>>> rsFuture = CompletableFuture
@@ -255,36 +325,75 @@ public class AdvancedScanningService {
                                 .sum();
                             progressListener.onSubScanComplete("REST/SOAP", totalFindings);
                         }
+                        reportStepProgress(progressListener, completedSteps);
                         return result;
                     }, scanExecutor);
             CompletableFuture<DeprecatedApiProjectScanResult> daFuture = CompletableFuture
-                    .supplyAsync(() -> scanForDeprecatedApi(allFiles.get(FileCategory.JAVA)), scanExecutor);
+                    .supplyAsync(() -> {
+                        DeprecatedApiProjectScanResult result = scanForDeprecatedApi(allFiles.get(FileCategory.JAVA));
+                        reportStepProgress(progressListener, completedSteps);
+                        return result;
+                    }, scanExecutor);
             CompletableFuture<SecurityApiProjectScanResult> saFuture = CompletableFuture
-                    .supplyAsync(() -> scanForSecurityApi(allFiles.get(FileCategory.JAVA)), scanExecutor);
+                    .supplyAsync(() -> {
+                        SecurityApiProjectScanResult result = scanForSecurityApi(allFiles.get(FileCategory.JAVA));
+                        reportStepProgress(progressListener, completedSteps);
+                        return result;
+                    }, scanExecutor);
              
             CompletableFuture.allOf(bcFuture, rsFuture, daFuture, saFuture).join();
             LOG.info("Batch 2 completed");
              
-            if (progressListener != null) {
-                progressListener.onScanPhase("Advanced Scans (Batch 3/3)", 2, 3);
-            }
+            // Progress updated after batch 3 completes
              
             CompletableFuture<JmsMessagingProjectScanResult> jmFuture = CompletableFuture
-                    .supplyAsync(() -> scanForJmsMessaging(allFiles.get(FileCategory.JAVA)), scanExecutor);
+                    .supplyAsync(() -> {
+                        JmsMessagingProjectScanResult result = scanForJmsMessaging(allFiles.get(FileCategory.JAVA));
+                        reportStepProgress(progressListener, completedSteps);
+                        return result;
+                    }, scanExecutor);
             CompletableFuture<TransitiveDependencyProjectScanResult> tdFuture = CompletableFuture
-                    .supplyAsync(() -> scanForTransitiveDependencies(allFiles.get(FileCategory.BUILD)), scanExecutor);
+                    .supplyAsync(() -> {
+                        TransitiveDependencyProjectScanResult result = scanForTransitiveDependencies(allFiles.get(FileCategory.BUILD), progressListener);
+                        reportStepProgress(progressListener, completedSteps);
+                        return result;
+                    }, scanExecutor);
             CompletableFuture<ConfigFileProjectScanResult> cfFuture = CompletableFuture
-                    .supplyAsync(() -> scanForConfigFiles(allFiles.get(FileCategory.CONFIG)), scanExecutor);
+                    .supplyAsync(() -> {
+                        ConfigFileProjectScanResult result = scanForConfigFiles(allFiles.get(FileCategory.CONFIG));
+                        reportStepProgress(progressListener, completedSteps);
+                        return result;
+                    }, scanExecutor);
             CompletableFuture<ClassloaderModuleProjectScanResult> clFuture = CompletableFuture
-                    .supplyAsync(() -> scanForClassloaderModule(allFiles.get(FileCategory.JAVA)), scanExecutor);
+                    .supplyAsync(() -> {
+                        ClassloaderModuleProjectScanResult result = scanForClassloaderModule(allFiles.get(FileCategory.JAVA));
+                        reportStepProgress(progressListener, completedSteps);
+                        return result;
+                    }, scanExecutor);
             CompletableFuture<LoggingMetricsProjectScanResult> lmFuture = CompletableFuture
-                    .supplyAsync(() -> scanForLoggingMetrics(allFiles.get(FileCategory.JAVA)), scanExecutor);
+                    .supplyAsync(() -> {
+                        LoggingMetricsProjectScanResult result = scanForLoggingMetrics(allFiles.get(FileCategory.JAVA));
+                        reportStepProgress(progressListener, completedSteps);
+                        return result;
+                    }, scanExecutor);
             CompletableFuture<SerializationCacheProjectScanResult> scFuture = CompletableFuture
-                    .supplyAsync(() -> scanForSerializationCache(allFiles.get(FileCategory.JAVA)), scanExecutor);
+                    .supplyAsync(() -> {
+                        SerializationCacheProjectScanResult result = scanForSerializationCache(allFiles.get(FileCategory.JAVA));
+                        reportStepProgress(progressListener, completedSteps);
+                        return result;
+                    }, scanExecutor);
             CompletableFuture<ReflectionUsageProjectScanResult> ruFuture = CompletableFuture
-                    .supplyAsync(() -> scanForReflectionUsage(allFiles.get(FileCategory.JAVA)), scanExecutor);
+                    .supplyAsync(() -> {
+                        ReflectionUsageProjectScanResult result = scanForReflectionUsage(allFiles.get(FileCategory.JAVA));
+                        reportStepProgress(progressListener, completedSteps);
+                        return result;
+                    }, scanExecutor);
             CompletableFuture<ThirdPartyLibProjectScanResult> tpFuture = CompletableFuture
-                    .supplyAsync(() -> scanForThirdPartyLib(allFiles.get(FileCategory.BUILD)), scanExecutor);
+                    .supplyAsync(() -> {
+                        ThirdPartyLibProjectScanResult result = scanForThirdPartyLib(allFiles.get(FileCategory.BUILD));
+                        reportStepProgress(progressListener, completedSteps);
+                        return result;
+                    }, scanExecutor);
 
             CompletableFuture.allOf(jmFuture, tdFuture, cfFuture, clFuture, lmFuture, scFuture, ruFuture, tpFuture).join();
             LOG.info("Batch 3 completed");
@@ -334,6 +443,12 @@ public class AdvancedScanningService {
         }
     }
 
+    private static void reportStepProgress(ScanProgressListener progressListener, java.util.concurrent.atomic.AtomicInteger completedSteps) {
+        if (progressListener != null) {
+            progressListener.onScanPhase("Advanced Scans", completedSteps.incrementAndGet(), TOTAL_ADVANCED_SCAN_STEPS);
+        }
+    }
+
     /**
      * Determines if a file is a test file based on common test directory patterns.
      */
@@ -357,11 +472,11 @@ public class AdvancedScanningService {
         // Use gitignore-enabled scanner for better folder exclusion
         ProjectFileSystemScanner scanner = ProjectFileSystemScanner.withGitIgnore(projectPath);
         
-        // Java source files
-        files.put(FileCategory.JAVA, scanner.findFiles(projectPath, List.of(".java")));
-        
-        // Test files (filtered from .java files)
+        // Java source files - scan once, reuse for both JAVA and TEST categories
         List<Path> javaFiles = scanner.findFiles(projectPath, List.of(".java"));
+        files.put(FileCategory.JAVA, javaFiles);
+        
+        // Test files (filtered from the same .java scan)
         List<Path> testFiles = javaFiles.stream()
                 .filter(f -> isTestFile(f, projectPath))
                 .collect(Collectors.toList());
@@ -373,8 +488,7 @@ public class AdvancedScanningService {
         // Build files (pom.xml, build.gradle, Eclipse .project/.classpath, etc.)
         files.put(FileCategory.BUILD, scanner.findFiles(projectPath, path -> {
             String name = path.getFileName().toString();
-            return name.equals("pom.xml") || name.startsWith("build.gradle") || name.endsWith(".gradle") || name.endsWith(".gradle.kts")
-                   || name.equals(".project") || name.equals(".classpath");
+            return name.equals("pom.xml") || name.startsWith("build.gradle") || name.equals(".classpath");
         }));
         
         // Dockerfiles
@@ -450,7 +564,7 @@ public class AdvancedScanningService {
         return scanningModule.getJmsMessagingScanner().scanProject(javaFiles);
     }
     
-    public TransitiveDependencyProjectScanResult scanForTransitiveDependencies(List<Path> buildFiles) {
+    public TransitiveDependencyProjectScanResult scanForTransitiveDependencies(List<Path> buildFiles, ScanProgressListener progressListener) {
         LOG.info("Scanning " + buildFiles.size() + " build files for Transitive Dependencies");
         
         // Check if build tools are available before scanning
@@ -461,7 +575,8 @@ public class AdvancedScanningService {
             return TransitiveDependencyProjectScanResult.empty();
         }
         
-        TransitiveDependencyProjectScanResult result = scanningModule.getTransitiveDependencyScanner().scanProject(buildFiles);
+        ScanProgressCallback callback = toScanProgressCallback(progressListener);
+        TransitiveDependencyProjectScanResult result = scanningModule.getTransitiveDependencyScanner().scanProject(buildFiles, callback);
         
         // Check if there were command errors during scanning
         if (result.isHadCommandNotFoundError()) {
@@ -470,6 +585,13 @@ public class AdvancedScanningService {
         }
         
         return result;
+    }
+
+    /**
+     * Backward-compatible overload without progress listener.
+     */
+    public TransitiveDependencyProjectScanResult scanForTransitiveDependencies(List<Path> buildFiles) {
+        return scanForTransitiveDependencies(buildFiles, null);
     }
     
     /**
@@ -540,64 +662,141 @@ public class AdvancedScanningService {
     
     // Update sequential scan to use pre-discovered files
     private AdvancedScanSummary runScansSequentially(Path projectPath, ScanProgressListener progressListener) {
-        LOG.info("Running scans sequentially to conserve memory");
+        return runScansSequentially(projectPath, progressListener, true);
+    }
+
+    private AdvancedScanSummary runScansSequentially(Path projectPath, ScanProgressListener progressListener, boolean includeTransitive) {
+        LOG.info("Running scans sequentially to conserve memory (transitive=" + includeTransitive + ")");
         
         try {
+            int total = includeTransitive ? TOTAL_ADVANCED_SCAN_STEPS : TOTAL_QUICK_SCAN_STEPS;
+            int completed = 0;
             if (progressListener != null) {
-                progressListener.onScanPhase("Advanced Scans (Sequential)", 0, 1);
+                progressListener.onScanPhase("Advanced Scans", completed, total);
             }
             
             Map<FileCategory, List<Path>> allFiles = discoverAllFilesOnce(projectPath);
+            if (progressListener != null) {
+                completed++;
+                progressListener.onScanPhase("Advanced Scans", completed, total);
+            }
             
             ProjectScanResult<FileScanResult<JpaAnnotationUsage>> jpaResult = scanForJpaAnnotations(allFiles.get(FileCategory.JAVA));
+            if (progressListener != null) {
+                completed++;
+                progressListener.onScanPhase("Advanced Scans", completed, total);
+            }
             if (progressListener != null && jpaResult != null && !jpaResult.fileResults().isEmpty()) {
                 int totalFindings = jpaResult.fileResults().stream().mapToInt(fr -> fr.usages().size()).sum();
                 progressListener.onSubScanComplete("JPA", totalFindings);
             }
             
             ProjectScanResult<FileScanResult<JavaxUsage>> beanValidationResult = scanForBeanValidation(allFiles.get(FileCategory.JAVA));
+            if (progressListener != null) {
+                completed++;
+                progressListener.onScanPhase("Advanced Scans", completed, total);
+            }
             if (progressListener != null && beanValidationResult != null && !beanValidationResult.fileResults().isEmpty()) {
                 int totalFindings = beanValidationResult.fileResults().stream().mapToInt(fr -> fr.usages().size()).sum();
                 progressListener.onSubScanComplete("Bean Validation", totalFindings);
             }
             
             ProjectScanResult<FileScanResult<ServletJspUsage>> servletJspResult = scanForServletJsp(allFiles.get(FileCategory.JAVA));
+            if (progressListener != null) {
+                completed++;
+                progressListener.onScanPhase("Advanced Scans", completed, total);
+            }
             if (progressListener != null && servletJspResult != null && !servletJspResult.fileResults().isEmpty()) {
                 int totalFindings = servletJspResult.fileResults().stream().mapToInt(fr -> fr.usages().size()).sum();
                 progressListener.onSubScanComplete("Servlet/JSP", totalFindings);
             }
             
             ProjectScanResult<FileScanResult<JavaxUsage>> cdiInjectionResult = scanForCdiInjection(allFiles.get(FileCategory.JAVA));
+            if (progressListener != null) {
+                completed++;
+                progressListener.onScanPhase("Advanced Scans", completed, total);
+            }
             if (progressListener != null && cdiInjectionResult != null && !cdiInjectionResult.fileResults().isEmpty()) {
                 int totalFindings = cdiInjectionResult.fileResults().stream().mapToInt(fr -> fr.usages().size()).sum();
                 progressListener.onSubScanComplete("CDI Injection", totalFindings);
             }
             
             ProjectScanResult<FileScanResult<BuildConfigUsage>> buildConfigResult = scanForBuildConfig(allFiles.get(FileCategory.BUILD));
+            if (progressListener != null) {
+                completed++;
+                progressListener.onScanPhase("Advanced Scans", completed, total);
+            }
             if (progressListener != null && buildConfigResult != null && !buildConfigResult.fileResults().isEmpty()) {
                 int totalFindings = buildConfigResult.fileResults().stream().mapToInt(fr -> fr.usages().size()).sum();
                 progressListener.onSubScanComplete("Build Config", totalFindings);
             }
             
             ProjectScanResult<FileScanResult<JavaxUsage>> restSoapResult = scanForRestSoap(allFiles.get(FileCategory.JAVA));
+            if (progressListener != null) {
+                completed++;
+                progressListener.onScanPhase("Advanced Scans", completed, total);
+            }
             if (progressListener != null && restSoapResult != null && !restSoapResult.fileResults().isEmpty()) {
                 int totalFindings = restSoapResult.fileResults().stream().mapToInt(fr -> fr.usages().size()).sum();
                 progressListener.onSubScanComplete("REST/SOAP", totalFindings);
             }
             
             DeprecatedApiProjectScanResult deprecatedApiResult = scanForDeprecatedApi(allFiles.get(FileCategory.JAVA));
+            if (progressListener != null) {
+                completed++;
+                progressListener.onScanPhase("Advanced Scans", completed, total);
+            }
             SecurityApiProjectScanResult securityApiResult = scanForSecurityApi(allFiles.get(FileCategory.JAVA));
+            if (progressListener != null) {
+                completed++;
+                progressListener.onScanPhase("Advanced Scans", completed, total);
+            }
             JmsMessagingProjectScanResult jmsMessagingResult = scanForJmsMessaging(allFiles.get(FileCategory.JAVA));
+            if (progressListener != null) {
+                completed++;
+                progressListener.onScanPhase("Advanced Scans", completed, total);
+            }
             ConfigFileProjectScanResult configFileResult = scanForConfigFiles(allFiles.get(FileCategory.CONFIG));
+            if (progressListener != null) {
+                completed++;
+                progressListener.onScanPhase("Advanced Scans", completed, total);
+            }
             ClassloaderModuleProjectScanResult classloaderModuleResult = scanForClassloaderModule(allFiles.get(FileCategory.JAVA));
+            if (progressListener != null) {
+                completed++;
+                progressListener.onScanPhase("Advanced Scans", completed, total);
+            }
             LoggingMetricsProjectScanResult loggingMetricsResult = scanForLoggingMetrics(allFiles.get(FileCategory.JAVA));
+            if (progressListener != null) {
+                completed++;
+                progressListener.onScanPhase("Advanced Scans", completed, total);
+            }
             SerializationCacheProjectScanResult serializationCacheResult = scanForSerializationCache(allFiles.get(FileCategory.JAVA));
+            if (progressListener != null) {
+                completed++;
+                progressListener.onScanPhase("Advanced Scans", completed, total);
+            }
             ReflectionUsageProjectScanResult reflectionUsageResult = scanForReflectionUsage(allFiles.get(FileCategory.JAVA));
+            if (progressListener != null) {
+                completed++;
+                progressListener.onScanPhase("Advanced Scans", completed, total);
+            }
             ThirdPartyLibProjectScanResult thirdPartyLibResult = scanForThirdPartyLib(allFiles.get(FileCategory.BUILD));
-            TransitiveDependencyProjectScanResult transitiveDependencyResult = scanForTransitiveDependencies(allFiles.get(FileCategory.BUILD));
-            if (progressListener != null && transitiveDependencyResult != null && !transitiveDependencyResult.getFileResults().isEmpty()) {
-                int totalFindings = transitiveDependencyResult.getTotalJavaxDependencies();
-                progressListener.onSubScanComplete("Transitive Dependencies", totalFindings);
+            if (progressListener != null) {
+                completed++;
+                progressListener.onScanPhase("Advanced Scans", completed, total);
+            }
+            TransitiveDependencyProjectScanResult transitiveDependencyResult = TransitiveDependencyProjectScanResult.empty();
+            if (includeTransitive) {
+                transitiveDependencyResult = scanForTransitiveDependencies(allFiles.get(FileCategory.BUILD), progressListener);
+                if (progressListener != null) {
+                    completed++;
+                    progressListener.onScanPhase("Advanced Scans", completed, total);
+                }
+                if (progressListener != null && !transitiveDependencyResult.getFileResults().isEmpty()) {
+                    int totalFindings = transitiveDependencyResult.getTotalJavaxDependencies();
+                    progressListener.onSubScanComplete("Transitive Dependencies", totalFindings);
+                }
             }
             
             AdvancedScanSummary summary = new AdvancedScanSummary(
@@ -710,14 +909,18 @@ public class AdvancedScanningService {
     }
     
     @Deprecated
-    public TransitiveDependencyProjectScanResult scanForTransitiveDependencies(Path projectPath) {
+    public TransitiveDependencyProjectScanResult scanForTransitiveDependencies(Path projectPath, ScanProgressListener progressListener) {
         LOG.info("Scanning for Transitive Dependencies in: " + projectPath);
         ProjectFileSystemScanner scanner = ProjectFileSystemScanner.withGitIgnore(projectPath);
         List<Path> buildFiles = scanner.findFiles(projectPath, path -> {
             String name = path.getFileName().toString();
             return name.equals("pom.xml") || name.startsWith("build.gradle");
         });
-        return scanForTransitiveDependencies(buildFiles);
+        return scanForTransitiveDependencies(buildFiles, progressListener);
+    }
+
+    public TransitiveDependencyProjectScanResult scanForTransitiveDependencies(Path projectPath) {
+        return scanForTransitiveDependencies(projectPath, null);
     }
     
     @Deprecated
@@ -1109,8 +1312,38 @@ public class AdvancedScanningService {
             return thirdPartyLibResult != null ? thirdPartyLibResult.getTotalLibraries() : 0;
         }
 
+        public int getCount(AdvancedScanCategory category) {
+            if (category == null) {
+                return 0;
+            }
+            return category.getCount(this);
+        }
+
         public int getTotalIssuesFound() {
-            return getJpaCount() + getBeanValidationCount() + getServletJspCount() + getCdiInjectionCount() + getBuildConfigCount() + getRestSoapCount() + getDeprecatedApiCount() + getSecurityApiCount() + getJmsMessagingCount() + getConfigFileCount() + getTransitiveDependencyCount() + getClassloaderModuleCount() + getLoggingMetricsCount() + getSerializationCacheCount() + getThirdPartyLibCount();
+            return Arrays.stream(AdvancedScanCategory.values())
+                    .mapToInt(this::getCount)
+                    .sum();
+        }
+
+        public int getTotalIssuesWithRecipes() {
+            return Arrays.stream(AdvancedScanCategory.values())
+                    .filter(AdvancedScanCategory::hasRecipe)
+                    .mapToInt(this::getCount)
+                    .sum();
+        }
+
+        public int getTotalSourceIssues() {
+            return Arrays.stream(AdvancedScanCategory.values())
+                    .filter(AdvancedScanCategory::isSourceIssue)
+                    .mapToInt(this::getCount)
+                    .sum();
+        }
+
+        public int getTotalConfigIssues() {
+            return Arrays.stream(AdvancedScanCategory.values())
+                    .filter(AdvancedScanCategory::isConfigIssue)
+                    .mapToInt(this::getCount)
+                    .sum();
         }
     }
 
@@ -1136,8 +1369,13 @@ public class AdvancedScanningService {
 
         Map<String, DependencyInfo> dependencyMap = new HashMap<>();
 
+        // Collect project group namespaces from the scanned build files
+        Set<String> projectGroups = extractProjectGroups(deepResult);
+
         // Process all file results and usages
         for (adrianmikula.jakartamigration.advancedscanning.domain.TransitiveDependencyScanResult fileResult : deepResult.getFileResults()) {
+            String fileErrorMessage = fileResult.hasError() ? fileResult.getErrorMessage() : null;
+
             for (adrianmikula.jakartamigration.advancedscanning.domain.TransitiveDependencyUsage usage : fileResult.getUsages()) {
                 String artifactKey = usage.getArtifactKey();
 
@@ -1154,9 +1392,17 @@ public class AdvancedScanningService {
                 info.setDepth(usage.getDepth());
                 info.setScope(usage.getScope() != null ? usage.getScope() : "compile");
 
+                // Mark Gradle project() modules and dependencies that share a project group as organisational
+                boolean isProjectModule = "project".equals(usage.getGroupId());
+                boolean sharesProjectGroup = usage.getGroupId() != null && projectGroups.contains(usage.getGroupId());
+                info.setOrganizational(isProjectModule || sharesProjectGroup);
+
                 // Determine migration status based on scan reason
                 DependencyMigrationStatus status = determineMigrationStatus(usage);
                 info.setMigrationStatus(status);
+
+                // Set a non-null recipe name for UI display
+                info.setAssociatedRecipeName(determineAssociatedRecipeName(usage, status));
 
                 // Set Jakarta compatibility status based on scan reason
                 info.setJakartaCompatibilityStatus(determineJakartaCompatibilityStatus(usage.getScanReason()));
@@ -1166,18 +1412,35 @@ public class AdvancedScanningService {
                     info.setScanReason(usage.getScanReason().name());
                 }
 
-                // Set detail message
-                info.setDetailMessage(usage.getDetailMessage());
+                // Set detail message — prefer file-level error if the file had a build tool error
+                String detailMsg = usage.getDetailMessage();
+                if (fileErrorMessage != null && usage.getScanReason() == ScanReason.BUILD_TOOL_ERROR) {
+                    detailMsg = friendlyErrorMessage(fileErrorMessage);
+                } else if (fileErrorMessage != null && detailMsg == null) {
+                    detailMsg = "Results based on regex fallback — build tool command failed";
+                }
+                info.setDetailMessage(detailMsg);
 
-                // Set confidence
-                info.setConfidence(usage.getConfidence());
+                // Set confidence based on how the compatibility status was determined
+                info.setConfidence(determineConfidence(usage.getScanReason()));
 
                 // Set incompatibility from transitive flag
                 info.setIncompatibilityFromTransitive(usage.isIncompatibilityFromTransitive());
 
+                // Map severity, recommendation, and javaxPackage
+                info.setSeverity(usage.getSeverity());
+                info.setRecommendation(usage.getRecommendation());
+                info.setJavaxPackage(usage.getJavaxPackage());
+
                 // Set recommended version if available
                 if (usage.getAlternativeVersions() != null && !usage.getAlternativeVersions().isEmpty()) {
                     info.setRecommendedVersion(usage.getAlternativeVersions().get(0));
+                }
+
+                // Parse the full recommendation (group:artifact:version) into structured fields
+                // so the UI can display a Jakarta equivalent in the dependencies table.
+                if (usage.getRecommendation() != null && !usage.getRecommendation().isBlank()) {
+                    info.setRecommendedArtifactCoordinates(usage.getRecommendation());
                 }
 
                 dependencyMap.put(artifactKey, info);
@@ -1187,17 +1450,118 @@ public class AdvancedScanningService {
         return new ArrayList<>(dependencyMap.values());
     }
 
-    private String determineJakartaCompatibilityStatus(ScanReason scanReason) {
-        if (scanReason == null) {
-            return "unknown";
+    /**
+     * Maps the scan reason to a confidence score (0.0-1.0).
+     * Official whitelists = 100%, bytecode scan = 95%,
+     * Maven Central heuristic match = 90%, no match = 67%,
+     * unknown/failed scans = 0%.
+     */
+    private double determineConfidence(ScanReason reason) {
+        if (reason == null) {
+            return 0.0;
+        }
+        return switch (reason) {
+            case WHITELISTED -> 1.0;
+            case BLACKLISTED -> 0.95;
+            case BYTECODE_SCAN_JAKARTA,
+                 BYTECODE_SCAN_JAVAX,
+                 BYTECODE_SCAN_MIXED -> 0.95;
+            case BYTECODE_SCAN_UNKNOWN -> 0.75;
+            case MAVEN_LOOKUP_FOUND -> 0.90;
+            case MAVEN_LOOKUP_NONE -> 0.67;
+            case TRANSITIVE_INCOMPATIBLE -> 0.95;
+            case BUILD_TOOL_ERROR, UNKNOWN -> 0.0;
+        };
+    }
+
+    /**
+     * Extracts project groupIds from the build files that were scanned.
+     * These groups are used to identify same-organisation dependencies.
+     */
+    private Set<String> extractProjectGroups(TransitiveDependencyProjectScanResult deepResult) {
+        Set<String> groups = new HashSet<>();
+        if (deepResult == null || deepResult.getFileResults() == null) {
+            return groups;
         }
 
-        return switch (scanReason) {
-            case WHITELISTED, BYTECODE_SCAN_JAKARTA, MAVEN_LOOKUP_FOUND -> "compatible";
-            case BLACKLISTED, BYTECODE_SCAN_JAVAX, TRANSITIVE_INCOMPATIBLE -> "upgrade-available";
-            case MAVEN_LOOKUP_NONE -> "no-jakarta-version";
-            case BYTECODE_SCAN_MIXED -> "requires-migration";
-            case BYTECODE_SCAN_UNKNOWN, UNKNOWN, BUILD_TOOL_ERROR -> "unknown";
+        for (adrianmikula.jakartamigration.advancedscanning.domain.TransitiveDependencyScanResult fileResult : deepResult.getFileResults()) {
+            Path file = fileResult.getFilePath();
+            if (file == null) {
+                continue;
+            }
+
+            try {
+                String content = Files.readString(file);
+                String fileName = file.getFileName().toString().toLowerCase();
+                String group = null;
+
+                if (fileName.endsWith(".gradle") || fileName.endsWith(".gradle.kts")) {
+                    group = GradleBuildParser.extractProjectGroup(content);
+                } else if (fileName.equals("pom.xml")) {
+                    group = MavenPomParser.extractProjectGroup(content);
+                }
+
+                if (group != null && !group.isBlank() && !"unknown".equals(group)) {
+                    groups.add(group);
+                }
+            } catch (Exception e) {
+                LOG.debug("Could not extract project group from {}: {}", file, e.getMessage());
+            }
+        }
+
+        return groups;
+    }
+
+    /**
+     * Generates a summary banner message describing project-level scan errors.
+     * Returns null when there are no errors to report.
+     */
+    public String buildErrorBanner(TransitiveDependencyProjectScanResult deepResult) {
+        if (deepResult == null) return null;
+        int filesWithErrors = deepResult.getFilesWithCommandErrors();
+        if (filesWithErrors <= 0) return null;
+        return "⚠ " + filesWithErrors + " build file" + (filesWithErrors > 1 ? "s" : "")
+            + " failed — results for those modules are based on regex fallback (partial)";
+    }
+
+    private static String friendlyErrorMessage(String raw) {
+        if (raw == null) return null;
+        String lower = raw.toLowerCase();
+        if (lower.contains("not found")) return "Build tool not found — install Maven/Gradle or add wrapper to project";
+        if (lower.contains("timeout")) return "Build command timed out — project may be too large or build too slow";
+        if (lower.contains("no dependencies")) return "Build command returned no dependencies — check build configuration";
+        if (lower.contains("exited with code") || lower.contains("command failed")) return "Build command failed — results based on regex fallback (partial)";
+        return "Build tool error — " + raw;
+    }
+
+    private String determineJakartaCompatibilityStatus(ScanReason scanReason) {
+        return DependencyStatusColors.getStatusSlug(determineMigrationStatus(scanReason));
+    }
+
+    private String determineAssociatedRecipeName(TransitiveDependencyUsage usage, DependencyMigrationStatus status) {
+        if (status == DependencyMigrationStatus.COMPATIBLE || status == DependencyMigrationStatus.MIGRATED) {
+            return "Compatible with Jakarta EE";
+        }
+        if (usage.getGroupId() != null && usage.getGroupId().startsWith("javax.")) {
+            return "Migrate " + usage.getGroupId() + " to Jakarta EE";
+        }
+        if (status == DependencyMigrationStatus.NEEDS_UPGRADE) {
+            return "Upgrade to Jakarta EE equivalent";
+        }
+        return "Review dependency";
+    }
+
+    private static DependencyMigrationStatus determineMigrationStatus(ScanReason reason) {
+        if (reason == null) {
+            return DependencyMigrationStatus.UNKNOWN;
+        }
+        return switch (reason) {
+            case WHITELISTED, BYTECODE_SCAN_JAKARTA -> DependencyMigrationStatus.COMPATIBLE;
+            case BLACKLISTED, BYTECODE_SCAN_JAVAX, TRANSITIVE_INCOMPATIBLE, MAVEN_LOOKUP_FOUND -> DependencyMigrationStatus.NEEDS_UPGRADE;
+            case MAVEN_LOOKUP_NONE -> DependencyMigrationStatus.NO_JAKARTA_VERSION;
+            case BYTECODE_SCAN_MIXED -> DependencyMigrationStatus.REQUIRES_MANUAL_MIGRATION;
+            case BUILD_TOOL_ERROR -> DependencyMigrationStatus.BUILD_TOOL_ERROR;
+            case BYTECODE_SCAN_UNKNOWN, UNKNOWN -> DependencyMigrationStatus.UNKNOWN_REVIEW;
         };
     }
 
@@ -1212,6 +1576,18 @@ public class AdvancedScanningService {
         // Map from artifact key to Artifact object for deduplication
         Map<String, Artifact> artifactMap = new HashMap<>();
 
+        // Build a lookup map from 2-part key (groupId:artifactId) → version from usages
+        // This is needed because TransitiveDependencyEdge uses 2-part keys
+        Map<String, String> versionLookup = new HashMap<>();
+        for (adrianmikula.jakartamigration.advancedscanning.domain.TransitiveDependencyScanResult fileResult : deepResult.getFileResults()) {
+            for (adrianmikula.jakartamigration.advancedscanning.domain.TransitiveDependencyUsage usage : fileResult.getUsages()) {
+                String idKey = usage.getGroupId() + ":" + usage.getArtifactId();
+                if (usage.getVersion() != null) {
+                    versionLookup.putIfAbsent(idKey, usage.getVersion());
+                }
+            }
+        }
+
         // Access edges through fileResults since getAllEdges() might not be available in all versions
         for (adrianmikula.jakartamigration.advancedscanning.domain.TransitiveDependencyScanResult fileResult : deepResult.getFileResults()) {
             for (adrianmikula.jakartamigration.advancedscanning.domain.TransitiveDependencyEdge edge : fileResult.getEdges()) {
@@ -1224,6 +1600,10 @@ public class AdvancedScanningService {
                     if (parts.length >= 3) {
                         return new Artifact(parts[0], parts[1], parts[2], "compile", true);
                     }
+                    if (parts.length == 2) {
+                        String version = versionLookup.getOrDefault(key, "unknown");
+                        return new Artifact(parts[0], parts[1], version, "compile", true);
+                    }
                     return null;
                 });
 
@@ -1232,6 +1612,10 @@ public class AdvancedScanningService {
                     String[] parts = key.split(":");
                     if (parts.length >= 3) {
                         return new Artifact(parts[0], parts[1], parts[2], "compile", true);
+                    }
+                    if (parts.length == 2) {
+                        String version = versionLookup.getOrDefault(key, "unknown");
+                        return new Artifact(parts[0], parts[1], version, "compile", true);
                     }
                     return null;
                 });
@@ -1242,6 +1626,26 @@ public class AdvancedScanningService {
                     nodes.add(childArtifact);
                     edges.add(new Dependency(parentArtifact, childArtifact, "compile", false));
                 }
+            }
+        }
+
+        // Also create nodes from usages to ensure all discovered dependencies are present
+        // even when edge information is missing (e.g. regex fallback scan)
+        for (adrianmikula.jakartamigration.advancedscanning.domain.TransitiveDependencyScanResult fileResult : deepResult.getFileResults()) {
+            for (adrianmikula.jakartamigration.advancedscanning.domain.TransitiveDependencyUsage usage : fileResult.getUsages()) {
+                String groupId = usage.getGroupId();
+                String artifactId = usage.getArtifactId();
+                if (groupId == null || artifactId == null) {
+                    continue;
+                }
+                String version = usage.getVersion() != null ? usage.getVersion() : "unknown";
+                String scope = usage.getScope() != null ? usage.getScope() : "compile";
+                boolean transitive = usage.isTransitive();
+                String key = groupId + ":" + artifactId + ":" + version;
+
+                Artifact artifact = artifactMap.computeIfAbsent(key, k ->
+                        new Artifact(groupId, artifactId, version, scope, transitive));
+                nodes.add(artifact);
             }
         }
 
@@ -1256,10 +1660,9 @@ public class AdvancedScanningService {
         }
         
         try {
-            // Full transitive dependency scan using scanner directly
-            // Note: The scanner doesn't support progress listeners yet, so we don't pass it through
-            // This is a synchronous call that can take a long time
-            return scanningModule.getTransitiveDependencyScanner().scanProject(projectPath);
+            // Full transitive dependency scan using scanner with progress callback
+            ScanProgressCallback callback = toScanProgressCallback(throttledListener);
+            return scanningModule.getTransitiveDependencyScanner().scanProject(projectPath, callback);
         } finally {
             // Clean up throttled listener
             if (throttledListener != null) {
@@ -1286,8 +1689,7 @@ public class AdvancedScanningService {
         }
         
         try {
-            // Sequential execution already excludes transitive; reuse that implementation
-            return runScansSequentially(projectPath, throttledListener);
+            return runScansSequentially(projectPath, throttledListener, false);
         } finally {
             // Clean up throttled listener
             if (throttledListener != null) {
@@ -1300,7 +1702,7 @@ public class AdvancedScanningService {
      * Runs quick scans sequentially - legacy compatibility.
      */
     public AdvancedScanSummary runQuickScansSequentially(Path projectPath, ScanProgressListener progressListener) {
-        return runScansSequentially(projectPath, progressListener);
+        return runScansSequentially(projectPath, progressListener, false);
     }
 
     /**
@@ -1317,16 +1719,24 @@ public class AdvancedScanningService {
      * Maps ScanReason to a user-facing DependencyMigrationStatus.
      */
     public DependencyMigrationStatus determineMigrationStatus(TransitiveDependencyUsage usage) {
-        if (usage == null || usage.getScanReason() == null) {
+        if (usage == null) {
             return DependencyMigrationStatus.UNKNOWN;
         }
-        ScanReason reason = usage.getScanReason();
-        return switch (reason) {
-            case WHITELISTED, BYTECODE_SCAN_JAKARTA, MAVEN_LOOKUP_FOUND -> DependencyMigrationStatus.COMPATIBLE;
-            case BLACKLISTED, BYTECODE_SCAN_JAVAX, TRANSITIVE_INCOMPATIBLE -> DependencyMigrationStatus.NEEDS_UPGRADE;
-            case MAVEN_LOOKUP_NONE -> DependencyMigrationStatus.MAVEN_LOOKUP_FAILED;
-            case BYTECODE_SCAN_MIXED -> DependencyMigrationStatus.REQUIRES_MANUAL_MIGRATION;
-            case BYTECODE_SCAN_UNKNOWN, UNKNOWN, BUILD_TOOL_ERROR -> DependencyMigrationStatus.UNKNOWN_REVIEW;
+        if (usage.getScanReason() != null) {
+            return determineMigrationStatus(usage.getScanReason());
+        }
+        return mapSeverityToMigrationStatus(usage.getSeverity());
+    }
+
+    private static DependencyMigrationStatus mapSeverityToMigrationStatus(String severity) {
+        if (severity == null) {
+            return DependencyMigrationStatus.UNKNOWN_REVIEW;
+        }
+        return switch (severity.toLowerCase()) {
+            case "high", "critical", "medium" -> DependencyMigrationStatus.NEEDS_UPGRADE;
+            case "low", "none" -> DependencyMigrationStatus.COMPATIBLE;
+            case "unknown" -> DependencyMigrationStatus.UNKNOWN_REVIEW;
+            default -> DependencyMigrationStatus.UNKNOWN_REVIEW;
         };
     }
 }

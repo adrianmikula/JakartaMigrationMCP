@@ -348,4 +348,36 @@ public class DashboardComponentTest extends BasePlatformTestCase {
         assertThat(progressBar.isIndeterminate()).isFalse();
     }
 
+    /**
+     * Test that calculateProjectSizeScore uses the cached project file count.
+     */
+    public void testCalculateProjectSizeScore_UsesCachedFileCount() throws Exception {
+        java.lang.reflect.Field fileCountField = DashboardComponent.class.getDeclaredField("cachedTotalFileCount");
+        fileCountField.setAccessible(true);
+        fileCountField.setInt(dashboardComponent, 5000);
+
+        java.lang.reflect.Method method = DashboardComponent.class.getDeclaredMethod("calculateProjectSizeScore", int.class);
+        method.setAccessible(true);
+        int score = (int) method.invoke(dashboardComponent, 10000);
+
+        assertThat(score).isEqualTo(50);
+    }
+
+    /**
+     * Test that calculateComplexityScore uses the configured weights with project size 35%.
+     */
+    public void testCalculateComplexityScore_CombinesFindingsAndSize() throws Exception {
+        // No other data present, so only project-size contributes
+        java.lang.reflect.Field fileCountField = DashboardComponent.class.getDeclaredField("cachedTotalFileCount");
+        fileCountField.setAccessible(true);
+        fileCountField.setInt(dashboardComponent, 10000);
+
+        java.lang.reflect.Method method = DashboardComponent.class.getDeclaredMethod("calculateComplexityScore");
+        method.setAccessible(true);
+        int score = (int) method.invoke(dashboardComponent);
+
+        // 10000/10000 = 100 project-size score * 0.35 = 35
+        assertThat(score).isEqualTo(35);
+    }
+
 }

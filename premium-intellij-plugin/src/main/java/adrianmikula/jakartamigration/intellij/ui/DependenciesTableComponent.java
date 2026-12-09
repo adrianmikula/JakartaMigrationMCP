@@ -8,8 +8,10 @@ import adrianmikula.jakartamigration.intellij.util.NotificationHelper;
 import adrianmikula.jakartamigration.dependencyanalysis.service.ImprovedMavenCentralLookupService;
 import adrianmikula.jakartamigration.dependencyanalysis.service.ImprovedMavenCentralLookupService.JakartaArtifactMatch;
 import adrianmikula.jakartamigration.intellij.model.DependencyMigrationStatus;
-import adrianmikula.jakartamigration.dependencyanalysis.config.CompatibilityConfigLoader;
-import adrianmikula.jakartamigration.dependencyanalysis.config.CompatibilityConfigLoader.ArtifactClassification;
+import adrianmikula.jakartamigration.dependencyanalysis.domain.Artifact;
+import adrianmikula.jakartamigration.dependencyanalysis.domain.Namespace;
+import adrianmikula.jakartamigration.dependencyanalysis.service.NamespaceClassifier;
+import adrianmikula.jakartamigration.scanning.RecipeBasedClassifier;
 import adrianmikula.jakartamigration.platforms.config.PlatformConfigLoader;
 import adrianmikula.jakartamigration.platforms.model.PlatformConfig;
 import adrianmikula.jakartamigration.credits.CreditsService;
@@ -64,11 +66,14 @@ public class DependenciesTableComponent extends AbstractDependencyUIComponent {
     // Truncation notice panel (shown for free users)
     private TruncationNoticePanel truncationNoticePanel;
 
+    // Error banner for build tool failures
+    private JLabel errorBannerLabel;
+
     // Recipes panel component (shared with tree view)
     private RecipesPanelComponent recipesPanel;
     private boolean isPremiumUser = false;
     private final PlatformConfigLoader platformConfigLoader;
-    private final CompatibilityConfigLoader compatibilityConfigLoader;
+    private final NamespaceClassifier namespaceClassifier;
     private final CreditsService creditsService;
     private final TruncationHelper truncationHelper;
 
@@ -82,21 +87,21 @@ public class DependenciesTableComponent extends AbstractDependencyUIComponent {
         this.project = project;
         this.allDependencies = new ArrayList<>();
         this.platformConfigLoader = new PlatformConfigLoader();
-        this.compatibilityConfigLoader = new CompatibilityConfigLoader();
+        this.namespaceClassifier = new RecipeBasedClassifier();
         this.creditsService = new CreditsService();
         this.truncationHelper = new TruncationHelper();
         this.panel = new JBPanel<>(new BorderLayout());
 
-        // Columns with Jakarta Equivalent information and Scope
+        // Columns with Jakarta Equivalent information and Confidence
         String[] columns = {
                 "Group ID",
                 "Artifact ID",
                 "Current Version",
-                "Scope",  // compile, test, provided, runtime
                 "Jakarta Equivalent",
                 "Compatibility Status",
                 "Reason",
                 "Type",
+                "Confidence",
                 "" // Hidden column for DependencyInfo object
         };
 
@@ -111,6 +116,24 @@ public class DependenciesTableComponent extends AbstractDependencyUIComponent {
             @Override
             public TableCellRenderer getCellRenderer(int row, int column) {
                 return new StatusCellRenderer();
+            }
+
+            @Override
+            public String getToolTipText(MouseEvent e) {
+                Point p = e.getPoint();
+                int row = rowAtPoint(p);
+                if (row >= 0) {
+                    int modelRow = convertRowIndexToModel(row);
+                    int depColumn = getModel().getColumnCount() - 1;
+                    Object depObj = getModel().getValueAt(modelRow, depColumn);
+                    if (depObj instanceof DependencyInfo) {
+                        String detail = ((DependencyInfo) depObj).getDetailMessage();
+                        if (detail != null && !detail.isBlank()) {
+                            return detail;
+                        }
+                    }
+                }
+                return null;
             }
         };
 
@@ -141,9 +164,10 @@ public class DependenciesTableComponent extends AbstractDependencyUIComponent {
             
             isRendering = true;
             try {
-            // Status column is at index 5, Jakarta Equivalent at index 4, DependencyInfo at index 8
-            if (column == 5 && row < table.getModel().getRowCount()) {
-                Object depObj = table.getModel().getValueAt(row, 8);
+            // Status column is at index 4, Jakarta Equivalent at index 3, DependencyInfo at the last (hidden) column
+            if (column == 4 && row < table.getModel().getRowCount()) {
+                int depColumn = table.getModel().getColumnCount() - 1;
+                Object depObj = table.getModel().getValueAt(row, depColumn);
                 if (depObj instanceof DependencyInfo) {
                     DependencyInfo dep = (DependencyInfo) depObj;
                     JPanel panel = new JPanel(new BorderLayout());
@@ -195,10 +219,11 @@ public class DependenciesTableComponent extends AbstractDependencyUIComponent {
             if (isSelected) {
                 label.setBackground(table.getSelectionBackground());
             } else {
-                // Determine if this row is organizational (check hidden column at index 8)
+                // Determine if this row is organizational (check the last hidden column)
                 boolean isOrg = false;
+                int depColumn = table.getModel().getColumnCount() - 1;
                 if (row < table.getModel().getRowCount()) {
-                    Object depObj = table.getModel().getValueAt(row, 8);
+                    Object depObj = table.getModel().getValueAt(row, depColumn);
                     if (depObj instanceof DependencyInfo) {
                         isOrg = ((DependencyInfo) depObj).isOrganizational();
                     }
@@ -257,8 +282,9 @@ public class DependenciesTableComponent extends AbstractDependencyUIComponent {
         });
         headerPanel.add(searchField);
 
+        // Status filter dropdown removed from the visible UI - not needed there,
+        // but keep the listener so programmatic/test selection still triggers filtering.
         statusFilter.addActionListener(e -> filterDependencies());
-        headerPanel.add(statusFilter);
 
         transitiveFilter.addActionListener(e -> filterDependencies());
         headerPanel.add(transitiveFilter);
@@ -275,12 +301,12 @@ public class DependenciesTableComponent extends AbstractDependencyUIComponent {
         table.getColumnModel().getColumn(0).setPreferredWidth(150); // Group ID
         table.getColumnModel().getColumn(1).setPreferredWidth(150); // Artifact ID
         table.getColumnModel().getColumn(2).setPreferredWidth(90);  // Current Version
-        table.getColumnModel().getColumn(3).setPreferredWidth(100); // Scope
-        table.getColumnModel().getColumn(4).setPreferredWidth(150); // Jakarta Equivalent
-        table.getColumnModel().getColumn(5).setPreferredWidth(120); // Status (color-coded)
-        table.getColumnModel().getColumn(6).setPreferredWidth(200); // Reason
-        table.getColumnModel().getColumn(7).setPreferredWidth(80);  // Type
-        table.getColumnModel().getColumn(8).setMinWidth(0);       // Hidden DependencyInfo
+        table.getColumnModel().getColumn(3).setPreferredWidth(150); // Jakarta Equivalent
+        table.getColumnModel().getColumn(4).setPreferredWidth(120); // Status (color-coded)
+        table.getColumnModel().getColumn(5).setPreferredWidth(200); // Reason
+        table.getColumnModel().getColumn(6).setPreferredWidth(80);  // Type
+        table.getColumnModel().getColumn(7).setPreferredWidth(80);  // Confidence
+        table.getColumnModel().getColumn(8).setMinWidth(0);         // Hidden DependencyInfo
         table.getColumnModel().getColumn(8).setMaxWidth(0);
         table.getColumnModel().getColumn(8).setWidth(0);
 
@@ -324,8 +350,18 @@ public class DependenciesTableComponent extends AbstractDependencyUIComponent {
         truncationNoticePanel = new TruncationNoticePanel();
         truncationNoticePanel.setVisible(false);
 
+        // Create error banner label (hidden by default)
+        errorBannerLabel = new JLabel();
+        errorBannerLabel.setOpaque(true);
+        errorBannerLabel.setBackground(new Color(255, 243, 224)); // Light orange
+        errorBannerLabel.setForeground(new Color(180, 80, 0));
+        errorBannerLabel.setBorder(new EmptyBorder(6, 10, 6, 10));
+        errorBannerLabel.setFont(errorBannerLabel.getFont().deriveFont(Font.BOLD));
+        errorBannerLabel.setVisible(false);
+
         // Create center panel with table, truncation notice, and recipes
         JPanel centerPanel = new JBPanel<>(new BorderLayout());
+        centerPanel.add(errorBannerLabel, BorderLayout.NORTH);
         centerPanel.add(scrollPane, BorderLayout.CENTER);
 
         // South panel containing truncation notice (above recipes)
@@ -373,6 +409,21 @@ public class DependenciesTableComponent extends AbstractDependencyUIComponent {
         return panel;
     }
 
+    /**
+     * Shows or hides the error banner above the dependency table.
+     * Used to inform users when build tool commands failed and results are partial.
+     *
+     * @param message the banner text, or null to hide the banner
+     */
+    public void setErrorBanner(String message) {
+        if (message == null || message.isEmpty()) {
+            errorBannerLabel.setVisible(false);
+        } else {
+            errorBannerLabel.setText(message);
+            errorBannerLabel.setVisible(true);
+        }
+    }
+
     public void setDependencies(List<DependencyInfo> dependencies) {
         this.allDependencies = dependencies != null ? dependencies : new ArrayList<>();
         filterDependencies();
@@ -386,6 +437,25 @@ public class DependenciesTableComponent extends AbstractDependencyUIComponent {
     @Override
     public void clearDependencies() {
         setDependencies(new ArrayList<>());
+    }
+
+    /**
+     * Resets the table to show "Analysis Pending" for all currently displayed dependencies.
+     * Called when a new scan starts, so the user immediately sees that previous results are stale.
+     */
+    public void resetToPending() {
+        if (allDependencies.isEmpty()) {
+            return;
+        }
+        for (DependencyInfo dep : allDependencies) {
+            dep.setMavenLookupInProgress(false);
+            dep.setMigrationStatus(null);
+            dep.setScanReason("PENDING_SCAN");
+            dep.setRecommendedArtifactCoordinates(null);
+            dep.setJakartaCompatibilityStatus(null);
+            dep.setDetailMessage(null);
+        }
+        filterDependencies();
     }
 
     public List<DependencyInfo> getSelectedDependencies() {
@@ -406,7 +476,7 @@ public class DependenciesTableComponent extends AbstractDependencyUIComponent {
 
         String searchText = searchField.getText().toLowerCase();
         String selectedStatus = (String) statusFilter.getSelectedItem();
-        boolean showTransitiveOnly = transitiveFilter.isSelected();
+        boolean hideTransitive = transitiveFilter.isSelected();
         boolean showOrganizationalOnly = organizationalFilter.isSelected();
 
         // Check if truncation should be applied for free users
@@ -414,7 +484,8 @@ public class DependenciesTableComponent extends AbstractDependencyUIComponent {
         int truncationLimit = shouldTruncate ? truncationHelper.getDependenciesTruncationLimit() : Integer.MAX_VALUE;
         int addedCount = 0;
 
-        for (DependencyInfo dep : allDependencies) {
+        // Iterate over a snapshot so async Maven Central updates don't alter the list mid-filter
+        for (DependencyInfo dep : new ArrayList<>(allDependencies)) {
             // Search filter
             boolean matchesSearch = searchText.isEmpty() ||
                     dep.getGroupId().toLowerCase().contains(searchText) ||
@@ -427,7 +498,7 @@ public class DependenciesTableComponent extends AbstractDependencyUIComponent {
                             dep.getMigrationStatus().getValue().equals(mapStatusToValue(selectedStatus)));
 
             // Transitive filter - when checked, hide transitive dependencies
-            boolean matchesTransitive = showTransitiveOnly ? !dep.isTransitive() : true;
+            boolean matchesTransitive = !hideTransitive || !dep.isTransitive();
 
             // Organizational filter
             boolean matchesOrganizational = !showOrganizationalOnly || dep.isOrganizational();
@@ -447,6 +518,10 @@ public class DependenciesTableComponent extends AbstractDependencyUIComponent {
         } else {
             truncationNoticePanel.setVisible(false);
         }
+
+        // Force the table to refresh after the model is rebuilt so hidden rows reappear
+        table.revalidate();
+        table.repaint();
     }
 
 
@@ -470,59 +545,54 @@ public class DependenciesTableComponent extends AbstractDependencyUIComponent {
         // Determine dependency type
         String dependencyType = dep.isTransitive() ? "Transitive" : "Direct";
 
-        // Scope - show scope (compile, test, provided, runtime)
-        String scopeStr = dep.getScope() != null ? dep.getScope() : "-";
-
-        // Jakarta Equivalent
-        String jakartaEquivalent = dep.getRecommendedArtifactCoordinates() != null
-                ? dep.getRecommendedArtifactCoordinates()
-                : "-";
+        // Jakarta Equivalent - prefer parsed coordinates, fall back to the raw recommendation string
+        String coordinates = dep.getRecommendedArtifactCoordinates();
+        String jakartaEquivalent = coordinates != null && !coordinates.isBlank() ? coordinates : "";
+        if (jakartaEquivalent.isBlank() && dep.getRecommendation() != null && !dep.getRecommendation().isBlank()) {
+            jakartaEquivalent = dep.getRecommendation();
+        }
+        if (jakartaEquivalent.isBlank()) {
+            jakartaEquivalent = "-";
+        }
 
         // Compatibility Status - determines color coding
         String statusText;
-        boolean hasJakartaEquivalent = jakartaEquivalent != null && !jakartaEquivalent.equals("-");
+        boolean hasJakartaEquivalent = !"-".equals(jakartaEquivalent);
         String scanReason = dep.getScanReason();
 
         // Enhanced status logic - differentiate pending vs final states
         if (dep.isMavenLookupInProgress()) {
             // Currently being analyzed
             statusText = "? Analysis in Progress";
+        } else if ("PENDING_SCAN".equals(scanReason)) {
+            // Waiting for scan to complete
+            statusText = "? Scan Pending";
         } else if ("UNKNOWN".equals(scanReason) || "BYTECODE_SCAN_UNKNOWN".equals(scanReason)) {
             // Pending analysis
             statusText = "? Analysis Pending";
-        } else if ("BLACKLISTED".equals(scanReason)) {
-            // Known javax dependencies
-            if (hasJakartaEquivalent) {
-                statusText = "↑ Upgrade Available";
-            } else {
-                statusText = "⚠ Possible Blocker";
-            }
-        } else if (dep.getMigrationStatus() == DependencyMigrationStatus.COMPATIBLE) {
-            statusText = "✓ Compatible";
-        } else if (dep.getMigrationStatus() == DependencyMigrationStatus.NO_JAKARTA_VERSION) {
-            statusText = "✗ No Jakarta Version";
-        } else if (dep.getMigrationStatus() == DependencyMigrationStatus.MAVEN_LOOKUP_FAILED) {
-            statusText = "⚠ Jakarta Version Not Found";
-        } else if (dep.getMigrationStatus() == DependencyMigrationStatus.NEEDS_UPGRADE) {
-            statusText = "↑ Upgrade Available";
-        } else if (dep.getMigrationStatus() == DependencyMigrationStatus.REQUIRES_MANUAL_MIGRATION) {
-            statusText = "⚠ Manual Review Required";
-        } else if ("BUILD_TOOL_ERROR".equals(scanReason)) {
-            statusText = "⚠ Build Tool Error";
-        } else if (!hasJakartaEquivalent) {
-            statusText = "✗ No Jakarta Version";
-        } else if (hasJakartaEquivalent) {
-            statusText = "↑ Upgrade Available";
+        } else if ("BLACKLISTED".equals(scanReason) && !hasJakartaEquivalent) {
+            // Known javax dependency with no known Jakarta equivalent
+            statusText = "⚠ Possible Blocker";
         } else {
-            statusText = "? Unknown";
+            // Infer a concrete status from the available recommendation when still unknown
+            if (dep.getMigrationStatus() == null || dep.getMigrationStatus() == DependencyMigrationStatus.UNKNOWN) {
+                dep.setMigrationStatus(hasJakartaEquivalent
+                        ? DependencyMigrationStatus.NEEDS_UPGRADE
+                        : DependencyMigrationStatus.NO_JAKARTA_VERSION);
+            }
+            statusText = DependencyStatusColors.getStatusText(dep.getMigrationStatus());
         }
 
         // Reason (scan reason) - provide specific pending states
         String reason = scanReason != null ? scanReason : "-";
-        
+
+        // Detailed reason/explanation text is shown on hover via the table tooltip
+
         // Enhanced reason mapping for better clarity on pending states
         if (dep.isMavenLookupInProgress()) {
             reason = "Maven lookup in progress";
+        } else if ("PENDING_SCAN".equals(reason)) {
+            reason = "Waiting for scan to start";
         } else if ("UNKNOWN".equals(reason)) {
             reason = "Analysis pending";
         } else if ("BYTECODE_SCAN_UNKNOWN".equals(reason)) {
@@ -543,17 +613,21 @@ public class DependenciesTableComponent extends AbstractDependencyUIComponent {
             reason = "Build tool error - regex fallback (deep scan unavailable)";
         }
 
-        // Add row with all columns - DependencyInfo at column 8 (hidden)
+        String confidence = dep.getConfidence() > 0.0
+                ? String.format("%.0f%%", dep.getConfidence() * 100)
+                : "";
+
+        // Add row with all columns - DependencyInfo at the last (hidden) column
         tableModel.addRow(new Object[] {
                 dep.getGroupId(),
                 dep.getArtifactId(),
                 dep.getCurrentVersion(),
-                scopeStr,           // Column 3: Scope
-                jakartaEquivalent,  // Column 4: Jakarta Equivalent
-                statusText,         // Column 5: Status
-                reason,             // Column 6: Reason
-                dependencyType,     // Column 7: Type
-                dep // Column 8: Full object for renderer (hidden column)
+                jakartaEquivalent,  // Column 3: Jakarta Equivalent
+                statusText,         // Column 4: Status
+                reason,             // Column 5: Reason
+                dependencyType,     // Column 6: Type
+                confidence,         // Column 7: Confidence
+                dep                 // Column 8: Full object for renderer (hidden column)
         });
     }
     
@@ -631,34 +705,32 @@ public class DependenciesTableComponent extends AbstractDependencyUIComponent {
                     }
                 }
             } else if (dep.getGroupId().startsWith("javax.")) {
-                // Use compatibility config to classify javax dependencies
-                ArtifactClassification classification = compatibilityConfigLoader.classifyArtifact(
-                    dep.getGroupId(), dep.getArtifactId());
-                
-                switch (classification) {
-                    case JDK_PROVIDED:
-                        // JDK-provided packages - no Jakarta migration needed
+                // Use RecipeBasedClassifier to classify javax dependencies
+                Namespace ns = namespaceClassifier.classify(new Artifact(
+                    dep.getGroupId(), dep.getArtifactId(), dep.getCurrentVersion(), "compile", false));
+
+                switch (ns) {
+                    case JAKARTA:
+                        // Known Jakarta artifact
                         dep.setMigrationStatus(DependencyMigrationStatus.COMPATIBLE);
-                        dep.setJakartaCompatibilityStatus("JDK Provided - No migration needed");
-                        System.out.println("[DEBUG] JDK-provided (no migration): " + dep.getGroupId() + ":" + dep.getArtifactId());
+                        dep.setJakartaCompatibilityStatus("Jakarta-compatible");
                         break;
-                        
-                    case JAKARTA_REQUIRED:
-                        // Must migrate to Jakarta EE - query Maven Central
+
+                    case JAVAX:
+                        // Uses javax namespace, must migrate
                         javaxDependencies.add(dep);
                         System.out.println("[DEBUG] Jakarta required: " + dep.getGroupId() + ":" + dep.getArtifactId());
                         break;
-                        
-                    case CONTEXT_DEPENDENT:
-                        // Ambiguous - requires manual review or Maven lookup
+
+                    case MIXED:
+                        // Mixed namespace, requires manual review
                         dep.setMigrationStatus(DependencyMigrationStatus.REQUIRES_MANUAL_MIGRATION);
-                        dep.setJakartaCompatibilityStatus("Review Required - Context dependent");
-                        // Also query Maven Central as a hint
+                        dep.setJakartaCompatibilityStatus("Review Required - Mixed namespace");
                         javaxDependencies.add(dep);
-                        System.out.println("[DEBUG] Context dependent (manual review): " + dep.getGroupId() + ":" + dep.getArtifactId());
                         break;
-                        
+
                     case UNKNOWN:
+                    default:
                         // Not in any list - query Maven Central as fallback
                         javaxDependencies.add(dep);
                         System.out.println("[DEBUG] Unknown (Maven lookup fallback): " + dep.getGroupId() + ":" + dep.getArtifactId());
@@ -769,41 +841,56 @@ public class DependenciesTableComponent extends AbstractDependencyUIComponent {
     private synchronized void updateDependencyWithJakartaInfo(DependencyInfo javaxDep, List<JakartaArtifactMatch> jakartaArtifacts) {
         // Clear lookup state when lookup completes
         javaxDep.setMavenLookupInProgress(false);
-        
+
+        boolean alreadyHasRecommendation = hasText(javaxDep.getRecommendedArtifactCoordinates())
+                || hasText(javaxDep.getRecommendation());
+
         if (jakartaArtifacts == null || jakartaArtifacts.isEmpty()) {
-            // No Jakarta artifacts found - mark as UNKNOWN
-            javaxDep.setMigrationStatus(DependencyMigrationStatus.UNKNOWN);
-            javaxDep.setJakartaCompatibilityStatus("Unknown - No Jakarta equivalent found");
+            // No Jakarta artifacts found - only mark as UNKNOWN if the scanner did not
+            // already provide a recommendation. Otherwise keep the existing status.
+            if (!alreadyHasRecommendation) {
+                javaxDep.setMigrationStatus(DependencyMigrationStatus.UNKNOWN);
+                javaxDep.setJakartaCompatibilityStatus("Unknown - No Jakarta equivalent found");
+            } else {
+                javaxDep.setJakartaCompatibilityStatus("Jakarta equivalent already identified");
+                javaxDep.setMigrationStatus(DependencyMigrationStatus.NEEDS_UPGRADE);
+            }
             System.out.println("[DEBUG] No Jakarta equivalent found for: " + javaxDep.getGroupId() + ":" + javaxDep.getArtifactId());
             return;
         }
-        
+
         // Filter to only found artifacts and get best match
         JakartaArtifactMatch bestMatch = jakartaArtifacts.stream()
                 .filter(JakartaArtifactMatch::found)
                 .findFirst()
                 .orElse(null);
-        
+
         if (bestMatch == null) {
-            // No valid matches found - mark as UNKNOWN
-            javaxDep.setMigrationStatus(DependencyMigrationStatus.UNKNOWN);
-            javaxDep.setJakartaCompatibilityStatus("Unknown - No valid Jakarta match");
+            // No valid matches found - only mark as UNKNOWN if the scanner did not
+            // already provide a recommendation.
+            if (!alreadyHasRecommendation) {
+                javaxDep.setMigrationStatus(DependencyMigrationStatus.UNKNOWN);
+                javaxDep.setJakartaCompatibilityStatus("Unknown - No valid Jakarta match");
+            } else {
+                javaxDep.setJakartaCompatibilityStatus("Jakarta equivalent already identified");
+                javaxDep.setMigrationStatus(DependencyMigrationStatus.NEEDS_UPGRADE);
+            }
             System.out.println("[DEBUG] No valid Jakarta match for: " + javaxDep.getGroupId() + ":" + javaxDep.getArtifactId());
             return;
         }
-        
+
         // Update dependency with Jakarta information
         String coordinates = bestMatch.groupId() + ":" + bestMatch.artifactId() + ":" + bestMatch.version();
         javaxDep.setRecommendedArtifactCoordinates(coordinates);
         javaxDep.setJakartaCompatibilityStatus("Compatible");
         javaxDep.setMigrationStatus(DependencyMigrationStatus.NEEDS_UPGRADE);
-        
+
         // Update dependency in master list
         for (int i = 0; i < allDependencies.size(); i++) {
             DependencyInfo dep = allDependencies.get(i);
-            if (dep.getGroupId().equals(javaxDep.getGroupId()) && 
+            if (dep.getGroupId().equals(javaxDep.getGroupId()) &&
                 dep.getArtifactId().equals(javaxDep.getArtifactId())) {
-                
+
                 // Create a new DependencyInfo object with updated information
                 DependencyInfo updatedDep = new DependencyInfo();
                 updatedDep.setGroupId(dep.getGroupId());
@@ -814,11 +901,17 @@ public class DependenciesTableComponent extends AbstractDependencyUIComponent {
                 updatedDep.setMigrationStatus(DependencyMigrationStatus.NEEDS_UPGRADE);
                 updatedDep.setTransitive(dep.isTransitive());
                 updatedDep.setOrganizational(dep.isOrganizational());
-                
+                updatedDep.setScanReason(dep.getScanReason());
+                updatedDep.setDetailMessage(dep.getDetailMessage());
+
                 allDependencies.set(i, updatedDep);
                 break;
             }
         }
+    }
+
+    private static boolean hasText(String value) {
+        return value != null && !value.isBlank();
     }
     
     private void handleUpdate(ActionEvent e) {

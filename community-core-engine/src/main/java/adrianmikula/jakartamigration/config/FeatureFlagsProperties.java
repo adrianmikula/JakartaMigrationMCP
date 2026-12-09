@@ -1,6 +1,7 @@
 package adrianmikula.jakartamigration.config;
 
 import lombok.Data;
+import org.springframework.boot.context.properties.ConfigurationProperties;
 
 import java.io.InputStream;
 import java.util.HashMap;
@@ -36,6 +37,7 @@ import java.util.Properties;
  * </pre>
  */
 @Data
+@ConfigurationProperties(prefix = "jakarta.migration.feature-flags")
 public class FeatureFlagsProperties {
 
     private static final Properties PRICING_PROPERTIES = loadPricingProperties();
@@ -109,7 +111,8 @@ public class FeatureFlagsProperties {
     public enum LicenseTier {
         /**
          * Community/Free tier.
-         * Basic features with limited credits: 10 basic scans, 50 advanced scans, 5 refactors.
+         * Basic features with 3 free action credits for scans and refactoring.
+         * Deep scans are premium-only.
          * Available to all users without license.
          */
         COMMUNITY,

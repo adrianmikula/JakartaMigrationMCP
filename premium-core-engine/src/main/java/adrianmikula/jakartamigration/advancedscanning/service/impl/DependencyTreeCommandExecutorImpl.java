@@ -12,17 +12,14 @@ import java.io.InputStreamReader;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.List;
-import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.HashSet;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 
 /**
  * Async implementation of DependencyTreeCommandExecutor with resource management.
@@ -32,46 +29,72 @@ public class DependencyTreeCommandExecutorImpl implements DependencyTreeCommandE
 
     private static final int MAX_DEPENDENCIES = 10000;
     private static final int THREAD_POOL_SIZE = 2;
-    private static final Pattern DEP_PATTERN = Pattern.compile("^([^\\s:]+):([^\\s:]+):([^\\s]+)");
-
     private final ExecutorService executor;
     private final ObjectMapper objectMapper;
+    private final GradleToolingApiExecutor gradleToolingApiExecutor;
 
     public DependencyTreeCommandExecutorImpl() {
         this.executor = Executors.newFixedThreadPool(THREAD_POOL_SIZE);
         this.objectMapper = new ObjectMapper();
+        this.gradleToolingApiExecutor = new GradleToolingApiExecutor();
     }
 
     @Override
     public CompletableFuture<DependencyTreeResult> executeMavenDependencyTreeAsync(Path pomXmlPath, Set<String> scopes) {
         return CompletableFuture.supplyAsync(() -> {
-            // Fast-fail if Maven is not available in the environment
-            if (!isMavenAvailable()) {
+            Path projectDir = pomXmlPath.getParent();
+            // Fast-fail if neither Maven nor Maven wrapper is available
+            if (!isMavenAvailableForProject(projectDir)) {
                 return DependencyTreeResult.error("mvn command not found");
             }
-            List<String> command = buildMavenCommand(scopes, pomXmlPath.getParent());
-            return executeCommand(command, pomXmlPath.getParent(), "mvn dependency:tree",
-                process -> parseMavenJsonOutput(process, scopes));
+            if (scopes.size() <= 1) {
+                List<String> command = buildMavenCommand(scopes, projectDir);
+                return executeCommand(command, projectDir, "mvn dependency:tree",
+                    process -> parseMavenJsonOutput(process, scopes));
+            }
+
+            // dependency:tree's -Dscope parameter only supports a single scope.
+            // Run once per requested scope and merge the results.
+            Set<String> seen = new HashSet<>();
+            List<DependencyTreeResult.DependencyNode> merged = new ArrayList<>();
+            boolean anySuccess = false;
+            String lastError = null;
+            for (String scope : scopes) {
+                Set<String> singleScope = Set.of(scope);
+                List<String> command = buildMavenCommand(singleScope, projectDir);
+                DependencyTreeResult result = executeCommand(command, projectDir, "mvn dependency:tree",
+                    process -> parseMavenJsonOutput(process, singleScope));
+                if (result.isSuccess()) {
+                    anySuccess = true;
+                    for (DependencyTreeResult.DependencyNode node : result.getDependencies()) {
+                        if (seen.add(node.getArtifactKey())) {
+                            merged.add(node);
+                        }
+                    }
+                } else if (lastError == null) {
+                    lastError = result.getErrorMessage();
+                }
+            }
+
+            if (!anySuccess) {
+                return DependencyTreeResult.error(lastError != null ? lastError : "mvn dependency:tree failed for all scopes");
+            }
+            return new DependencyTreeResult(merged, scopes);
         }, executor);
     }
 
     @Override
     public CompletableFuture<DependencyTreeResult> executeGradleDependenciesAsync(Path buildFilePath, Set<String> scopes) {
-        return CompletableFuture.supplyAsync(() -> {
-            // Fast-fail if Gradle is not available in the environment
-            if (!isGradleAvailable()) {
-                return DependencyTreeResult.error("gradle command not found");
-            }
-            List<String> command = buildGradleCommand(scopes, buildFilePath.getParent());
-            return executeCommand(command, buildFilePath.getParent(), "gradle dependencies",
-                process -> parseGradleOutput(process, scopes));
-        }, executor);
+        // Gradle dependency resolution has been migrated to the Gradle Tooling API.
+        // The old process-spawning implementation below is deprecated and kept only
+        // for reference; the active path delegates to GradleToolingApiExecutor.
+        return gradleToolingApiExecutor.executeGradleDependenciesAsync(buildFilePath, scopes);
     }
 
     private List<String> buildMavenCommand(Set<String> scopes, Path projectDir) {
         // First try to find Maven wrapper
         Optional<Path> mavenWrapper = findMavenWrapper(projectDir);
-        
+
         String mavenCommand;
         if (mavenWrapper.isPresent()) {
             mavenCommand = mavenWrapper.get().toString();
@@ -80,29 +103,16 @@ public class DependencyTreeCommandExecutorImpl implements DependencyTreeCommandE
             mavenCommand = "mvn";
             log.debug("Using system Maven: {}", mavenCommand);
         }
-        
+
         List<String> cmd = new ArrayList<>(List.of(mavenCommand, "dependency:tree", "-DoutputType=json", "-q"));
-        if (!scopes.isEmpty()) cmd.add("-Dscope=" + String.join(",", scopes));
+        // dependency:tree's -Dscope only supports a single scope; omit it for the default all-scopes run.
+        if (scopes.size() == 1) cmd.add("-Dscope=" + scopes.iterator().next());
         return cmd;
     }
 
-    private List<String> buildGradleCommand(Set<String> scopes, Path projectDir) {
-        // First try to find Gradle wrapper
-        Optional<Path> gradleWrapper = findGradleWrapper(projectDir);
-        
-        String gradleCommand;
-        if (gradleWrapper.isPresent()) {
-            gradleCommand = gradleWrapper.get().toString();
-            log.debug("Using Gradle wrapper: {}", gradleCommand);
-        } else {
-            gradleCommand = "gradle";
-            log.debug("Using system Gradle: {}", gradleCommand);
-        }
-        
-        List<String> cmd = new ArrayList<>(List.of(gradleCommand, "dependencies", "--quiet", "--no-daemon"));
-        scopes.forEach(s -> { cmd.add("--configuration"); cmd.add(s); });
-        return cmd;
-    }
+
+
+
 
     @FunctionalInterface
     private interface OutputParser {
@@ -123,23 +133,13 @@ public class DependencyTreeCommandExecutorImpl implements DependencyTreeCommandE
             int exitCode = process.waitFor();
             if (exitCode != 0) {
                 log.warn("{} exited with code {} in directory: {}", cmdName, exitCode, projectDir);
-                // Read error output for better diagnostics
-                try (BufferedReader errorReader = new BufferedReader(new InputStreamReader(process.getErrorStream()))) {
-                    StringBuilder errorOutput = new StringBuilder();
-                    String line;
-                    while ((line = errorReader.readLine()) != null) {
-                        errorOutput.append(line).append("\n");
-                    }
-                    String errorMsg = errorOutput.toString().trim();
-                    if (!errorMsg.isEmpty()) {
-                        log.debug("Command error output: {}", errorMsg);
-                        // Check for common error patterns
-                        if (errorMsg.contains("not recognized") || errorMsg.contains("not found") || errorMsg.contains("cannot find the file")) {
-                            return DependencyTreeResult.error(String.format(
-                                "Command '%s' not found. Please install %s or ensure %s wrapper is available in project directory.", 
-                                command.get(0), cmdName.contains("Maven") ? "Maven" : "Gradle", cmdName.contains("Maven") ? "Maven" : "Gradle"));
-                        }
-                    }
+                // Note: redirectErrorStream(true) merges stderr into stdout, so getErrorStream() is empty.
+                // The parser already consumed stdout via process.getInputStream(). We check the parser's
+                // output for diagnostic clues. If we got no dependencies, the exit code itself signals failure.
+                if (deps.isEmpty()) {
+                    return DependencyTreeResult.error(String.format(
+                        "%s exited with code %d in %s. No dependencies were parsed.",
+                        cmdName, exitCode, projectDir));
                 }
             }
 
@@ -271,53 +271,14 @@ public class DependencyTreeCommandExecutorImpl implements DependencyTreeCommandE
         if (node.has("children")) node.get("children").forEach(c -> parseMavenJsonNode(c, deps, depth + 1, scope, artifactKey));
     }
 
-    private List<DependencyTreeResult.DependencyNode> parseGradleOutput(Process process, Set<String> scopes) throws IOException {
-        List<DependencyTreeResult.DependencyNode> deps = new ArrayList<>();
-        try (BufferedReader reader = new BufferedReader(new InputStreamReader(process.getInputStream()))) {
-            String line, scope = "compile";
-            // Track the last node at each depth level for parent reconstruction
-            Map<Integer, String> depthToArtifactKey = new HashMap<>();
-            while ((line = reader.readLine()) != null && deps.size() < MAX_DEPENDENCIES) {
-                if (line.trim().isEmpty() || line.startsWith("\\")) continue;
-                if (line.endsWith("Classpath") || line.endsWith("Configuration")) {
-                    scope = line.trim().split(" ")[0]; continue;
-                }
-                parseGradleLine(line, scope, depthToArtifactKey).ifPresent(node -> {
-                    deps.add(node);
-                    // Update depth tracking for this node
-                    depthToArtifactKey.put(node.getDepth(), node.getArtifactKey());
-                    // Clear deeper levels since we've moved to a new branch
-                    depthToArtifactKey.keySet().removeIf(d -> d > node.getDepth());
-                });
-            }
-        }
-        return deps;
-    }
 
-    private Optional<DependencyTreeResult.DependencyNode> parseGradleLine(String line, String scope, Map<Integer, String> depthToArtifactKey) {
-        int depth = 0;
-        String trimmed = line;
-        while (trimmed.startsWith("\\") || trimmed.startsWith("+") || trimmed.startsWith("|")) {
-            depth++; trimmed = trimmed.substring(1).trim();
-        }
-        Matcher m = DEP_PATTERN.matcher(trimmed);
-        if (!m.find()) return Optional.empty();
-        
-        // Determine parent key from the previous depth level
-        String parentKey = null;
-        if (depth > 0) {
-            parentKey = depthToArtifactKey.get(depth - 1);
-        }
-        
-        return Optional.of(new DependencyTreeResult.DependencyNode(
-            m.group(1), m.group(2), m.group(3), scope, depth, depth > 0, parentKey));
-    }
 
     @Override
     public void shutdown() {
         executor.shutdown();
         try { if (!executor.awaitTermination(5, TimeUnit.SECONDS)) executor.shutdownNow(); }
         catch (InterruptedException e) { executor.shutdownNow(); Thread.currentThread().interrupt(); }
+        gradleToolingApiExecutor.shutdown();
     }
 
     /**
@@ -328,81 +289,54 @@ public class DependencyTreeCommandExecutorImpl implements DependencyTreeCommandE
         return isCommandAvailable("mvn", "--version", 5);
     }
 
+
     /**
-     * Check if Gradle is available on the system.
-     * Uses a 5-second timeout to avoid hanging.
+     * Check if Maven is available for a given project directory.
+     * Checks system Maven first, then looks for a Maven wrapper.
      */
-    public static boolean isGradleAvailable() {
-        return isCommandAvailable("gradle", "--version", 5);
+    private static boolean isMavenAvailableForProject(Path projectDir) {
+        if (isMavenAvailable()) return true;
+        return findMavenWrapper(projectDir).isPresent();
     }
+
 
     /**
      * Find Maven wrapper in the project directory or its parents.
      * @param projectDir The project directory to search from
      * @return Optional Path to the Maven wrapper executable, empty if not found
      */
-    private Optional<Path> findMavenWrapper(Path projectDir) {
+    private static Optional<Path> findMavenWrapper(Path projectDir) {
         if (projectDir == null) return Optional.empty();
         
         // Check for Maven wrapper in current directory and parent directories
         Path currentDir = projectDir;
-        while (currentDir != null) {
+        int maxDepth = 10; // Reasonable limit to prevent infinite loops
+        int depth = 0;
+        while (currentDir != null && depth < maxDepth) {
             // Check Unix-style wrapper
             Path mvnw = currentDir.resolve("mvnw");
-            if (Files.isExecutable(mvnw)) {
+            if (Files.exists(mvnw)) {
                 log.debug("Found Maven wrapper: {}", mvnw);
                 return Optional.of(mvnw);
             }
             
             // Check Windows-style wrapper
             Path mvnwBat = currentDir.resolve("mvnw.bat");
-            if (Files.isExecutable(mvnwBat)) {
+            if (Files.exists(mvnwBat)) {
                 log.debug("Found Maven wrapper (Windows): {}", mvnwBat);
                 return Optional.of(mvnwBat);
             }
             
             // Move to parent directory
             currentDir = currentDir.getParent();
-            // Stop at filesystem root or after reasonable depth
-            if (currentDir == null || currentDir.getNameCount() < 2) break;
+            depth++;
+            // Stop at filesystem root
+            if (currentDir != null && currentDir.getNameCount() == 0) break;
         }
         
         return Optional.empty();
     }
     
-    /**
-     * Find Gradle wrapper in the project directory or its parents.
-     * @param projectDir The project directory to search from
-     * @return Optional Path to the Gradle wrapper executable, empty if not found
-     */
-    private Optional<Path> findGradleWrapper(Path projectDir) {
-        if (projectDir == null) return Optional.empty();
-        
-        // Check for Gradle wrapper in current directory and parent directories
-        Path currentDir = projectDir;
-        while (currentDir != null) {
-            // Check Unix-style wrapper
-            Path gradlew = currentDir.resolve("gradlew");
-            if (Files.isExecutable(gradlew)) {
-                log.debug("Found Gradle wrapper: {}", gradlew);
-                return Optional.of(gradlew);
-            }
-            
-            // Check Windows-style wrapper
-            Path gradlewBat = currentDir.resolve("gradlew.bat");
-            if (Files.isExecutable(gradlewBat)) {
-                log.debug("Found Gradle wrapper (Windows): {}", gradlewBat);
-                return Optional.of(gradlewBat);
-            }
-            
-            // Move to parent directory
-            currentDir = currentDir.getParent();
-            // Stop at filesystem root or after reasonable depth
-            if (currentDir == null || currentDir.getNameCount() < 2) break;
-        }
-        
-        return Optional.empty();
-    }
 
     /**
      * Check if a command is available and executable.
@@ -428,7 +362,7 @@ public class DependencyTreeCommandExecutorImpl implements DependencyTreeCommandE
             log.debug("Command '{}' check completed with exit code {}", command, exitCode);
             return exitCode == 0;
         } catch (IOException e) {
-            log.debug("Command '{}' not available: {}", command, e.getMessage());
+            log.debug("Command '{}' not available: {}: {}", command, e.getClass().getSimpleName(), e.getMessage());
             return false;
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();

@@ -7,8 +7,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [1.0.18] - 2026-05-28
-
 ### Fixed
 - **Community dependency analysis**: `SimpleNamespaceClassifier` no longer misclassifies Spring Boot / Spring Framework artifacts with unresolvable versions as `JAVAX`. Artifacts with `"unknown"` or `${...}` versions are now correctly classified as `UNKNOWN`, preventing false-positive `NO_JAKARTA_EQUIVALENT` blockers.
 - **Community Gradle parser**: `MavenDependencyGraphBuilder` now loads and resolves `gradle/libs.versions.toml` version catalogs and skips `platform(...)` / `project(...)` references.
@@ -18,18 +16,77 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Premium MCP server integration**: `PremiumDependencyAnalysisModule` and `PremiumMcpConfiguration` wire the build-tool-based resolver into the premium MCP server as the primary `DependencyAnalysisModule`.
 - **Roadmap documentation**: Added `docs/roadmap/dependency-resolution-fallback.md` documenting the 3-tier fallback strategy and future improvements.
 
-## [1.0.17] - 2026-05-27
+## [1.1.2] - 2026-08-09
 
 ### Added
-- Tests and fixed selective table deletion on database upgrade
+- **Complete Gradle Tooling API migration** — finalised dependency scanning on Gradle's native tooling API for more reliable project model resolution
+- **Dashboard complexity and confidence metrics** — added complexity scoring and confidence metric display to the migration dashboard
+- **Scan progress, freemium history, and platform fixes** — introduced scan progress reporting, freemium history tracking, and platform detection fixes
+
+### Fixed
+- Pre-release test failures and validation confidence reporting
+
+## [1.1.1] - 2026-08-08
+
+### Added
+- **Premium scan orchestration and Gradle project model resolution** — introduced a new premium scan orchestrator and resolved Gradle project models during scanning
+- **Dashboard risk gauges and real-repo integration skill** — added risk-gauge visualisation, in-dashboard audit call-to-action, and real-repository integration skill
+- **Complexity-driven upsell CTA** — replaced the confidence dial with complexity scoring and triggers an audit CTA on dashboard dials
 
 ### Changed
-- Refactored UI color constants for better theme support
-- Refactored large classes by extracting methods into utility classes and eliminating code duplication
-- Refactored CI/CD pipeline and updated developer/release documentation
-- Replaced modal dialogs with non-intrusive notifications
+- **Free-tier credit usage** — reduced free-credit allowances and made advanced refactors consume a free credit
+
+### Fixed
+- Excluded transitive dependencies from the "With/Without Recipes" automation pie chart
+- Pie chart legend text wrapping
+
+## [1.1.0] - 2026-07-27
+
+### Added
+- **Dynamic Jakarta compatibility detection** - Bytecode-driven fallback classification now detects any `javax.*` / `jakarta.*` package usage, not only the six hardcoded packages
+- **Package-rename-driven Maven Central lookup** - When a coordinate is unknown, the scanner maps detected `javax.*` packages to `jakarta.*` groups and searches Maven Central for compatible artifacts
+- **Multi-module Gradle project support** - Corrected Gradle `--configuration` flag usage and improved parsing for multi-module builds
+- **Gradle Tooling API integration** - Hardened dependency scanning with proper Gradle Tooling API adoption
+
+### Changed
+- Version bump to 1.1.0
+- **Dependency scanning overhaul** - Consolidated namespace classification, shared parsing utilities, and IntelliJ UI integration
+- Improved Jakarta detection confidence scoring and caching
+- Expanded bytecode signal coverage for more accurate JAR classification
+
+### Fixed
+- ~90% false negatives in quick and deep dependency scans
+- Dependency graph scanning and UI progress bar styling
+- Experiments not appearing in the History UI
+- Gradle `--configuration` flag misuse
+- Error propagation and EDT optimization in dependency scanning
+- IDE dev mode launch now works without requiring a license
+
+## [1.0.19] - 2026-07-22
+
+### Added
+- **Advanced Refactor** - Safely test complex multi-step refactor sequences in sandboxed testcontainers before applying to your codebase
+- Experiment history — compare results, re-run, and clone past experiments
+- Deep transitive dependency scanning now surfaced as a key feature in plugin metadata
+
+### Changed
+- Shortened free trial unavailable notification message
+- Updated plugin description and README to highlight Advanced Refactor and deep transitive scanning
+
+## [1.0.18] - 2026-05-28
+
+### Changed
+- Version bump to 1.0.18
+
+## [1.0.17] - 2026-05-27
+
+### Changed
+- Version bump to 1.0.17
 
 ## [1.0.16] - 2026-05-27
+
+### Added
+- Recipe safety field for safer refactoring operations
 
 ### Fixed
 - Dependency graph panning and interaction issues
@@ -38,9 +95,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Improved
 - Deep transitive dependency scanning with metadata
 - Selective table deletion on database upgrade
-
-### Added
-- Recipe safety field for safer refactoring operations
 
 ## [1.0.15] - 2026-04-24
 

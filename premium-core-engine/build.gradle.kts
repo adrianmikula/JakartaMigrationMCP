@@ -32,6 +32,9 @@ dependencies {
     // HTTP client for Supabase API calls
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
 
+    // Gradle Tooling API for programmatic dependency resolution
+    implementation("org.gradle:gradle-tooling-api:8.12")
+
     // Test dependencies
     testImplementation(platform("org.junit:junit-bom:5.10.1"))
     testImplementation("org.junit.jupiter:junit-jupiter")
@@ -94,7 +97,15 @@ tasks.register<Test>("slowTest") {
     testLogging {
         showStandardStreams = true
     }
-    maxParallelForks = 2  // Fewer forks for network-heavy tests
+    
+    // Memory-heavy performance tests need more heap and single-fork execution
+    maxParallelForks = 1
+    maxHeapSize = "2g"
+    jvmArgs(
+        "-XX:MaxMetaspaceSize=512m",
+        "-XX:+UseG1GC",
+        "-XX:+HeapDumpOnOutOfMemoryError"
+    )
     
     // Automatically set dev environment for all test executions
     systemProperty("jakarta.migration.mode", "dev")

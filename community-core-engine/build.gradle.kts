@@ -9,6 +9,7 @@ dependencies {
     // Note: slf4j-simple removed — library modules should only depend on slf4j-api.
     // Application modules (e.g., community-mcp-server) provide their own binding.
     compileOnly("org.projectlombok:lombok:1.18.34")
+    compileOnly("org.springframework.boot:spring-boot:3.2.0")
     annotationProcessor("org.projectlombok:lombok:1.18.34")
     
     // YAML processing
@@ -80,6 +81,28 @@ tasks.register<Test>("fastTest") {
     maxParallelForks = 4
     
     // Automatically set dev environment for all test executions
+    systemProperty("jakarta.migration.mode", "dev")
+}
+
+// Slow test task - performance and memory budget tests
+tasks.register<Test>("slowTest") {
+    group = "verification"
+    description = "Run slow performance and memory tests"
+    
+    useJUnitPlatform {
+        includeTags("slow")
+    }
+    testLogging {
+        showStandardStreams = true
+    }
+    maxParallelForks = 1
+    maxHeapSize = "1g"
+    jvmArgs(
+        "-XX:MaxMetaspaceSize=256m",
+        "-XX:+UseG1GC",
+        "-XX:+HeapDumpOnOutOfMemoryError"
+    )
+    
     systemProperty("jakarta.migration.mode", "dev")
 }
 

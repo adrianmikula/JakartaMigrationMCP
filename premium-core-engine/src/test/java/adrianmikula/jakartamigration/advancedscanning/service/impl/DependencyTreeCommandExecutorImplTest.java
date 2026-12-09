@@ -15,6 +15,7 @@ import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 
 import static org.junit.jupiter.api.Assertions.*;
+import static org.assertj.core.api.Assertions.assertThat;
 
 /**
  * Unit tests for DependencyTreeCommandExecutorImpl.
@@ -33,15 +34,6 @@ class DependencyTreeCommandExecutorImplTest {
         assertTrue(available == true || available == false);
     }
 
-    @Test
-    void isGradleAvailable_shouldReturnBoolean() {
-        // This test just verifies the method runs without error
-        // Result depends on whether Gradle is installed on the test machine
-        boolean available = DependencyTreeCommandExecutorImpl.isGradleAvailable();
-
-        // Should return either true or false, never throw
-        assertTrue(available == true || available == false);
-    }
 
     @Test
     void dependencyTreeResult_shouldStoreErrorMessage() {
@@ -130,24 +122,6 @@ class DependencyTreeCommandExecutorImplTest {
                   result.getErrorMessage().contains("command"));
     }
 
-    @Test
-    void executeGradleDependenciesAsync_shouldHandleMissingGradle(@TempDir Path tempDir) throws Exception {
-        // Create a temporary build.gradle file
-        Path buildFile = tempDir.resolve("build.gradle");
-        Files.writeString(buildFile, "plugins { java }");
-        
-        DependencyTreeCommandExecutorImpl executor = new DependencyTreeCommandExecutorImpl();
-        CompletableFuture<DependencyTreeResult> future = 
-            executor.executeGradleDependenciesAsync(buildFile, Set.of("compileClasspath"));
-        
-        DependencyTreeResult result = future.get();
-        
-        // Should return an error result when Gradle is not available
-        assertFalse(result.isSuccess());
-        assertNotNull(result.getErrorMessage());
-        assertTrue(result.getErrorMessage().contains("not found") || 
-                  result.getErrorMessage().contains("command"));
-    }
 
     @Test
     void executeMavenDependencyTreeAsync_shouldUseMavenWrapperWhenAvailable(@TempDir Path tempDir) throws Exception {
@@ -171,27 +145,6 @@ class DependencyTreeCommandExecutorImplTest {
         // The exact result depends on the mock wrapper behavior
     }
 
-    @Test
-    void executeGradleDependenciesAsync_shouldUseGradleWrapperWhenAvailable(@TempDir Path tempDir) throws Exception {
-        // Create a temporary build.gradle file
-        Path buildFile = tempDir.resolve("build.gradle");
-        Files.writeString(buildFile, "plugins { java }");
-        
-        // Create a mock Gradle wrapper (Windows batch file)
-        Path gradlewBat = tempDir.resolve("gradlew.bat");
-        Files.writeString(gradlewBat, "@echo off\necho Mock Gradle wrapper");
-        gradlewBat.toFile().setExecutable(true);
-        
-        DependencyTreeCommandExecutorImpl executor = new DependencyTreeCommandExecutorImpl();
-        CompletableFuture<DependencyTreeResult> future = 
-            executor.executeGradleDependenciesAsync(buildFile, Set.of("compileClasspath"));
-        
-        DependencyTreeResult result = future.get();
-        
-        // The wrapper should be found and attempted (may fail but shouldn't be "command not found")
-        assertNotNull(result);
-        // The exact result depends on the mock wrapper behavior
-    }
 
     @Test
     void shutdown_shouldNotThrow() {
@@ -288,4 +241,7 @@ class DependencyTreeCommandExecutorImplTest {
         assertEquals("app", deps.get(0).getArtifactId());
         assertFalse(deps.get(0).isTransitive());
     }
+
+
+
 }

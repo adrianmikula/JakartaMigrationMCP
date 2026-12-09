@@ -2,6 +2,7 @@ package adrianmikula.jakartamigration.intellij.ui;
 
 import adrianmikula.jakartamigration.intellij.model.DependencySummary;
 import adrianmikula.jakartamigration.intellij.model.MigrationDashboard;
+import adrianmikula.jakartamigration.intellij.service.AdvancedScanCategory;
 import adrianmikula.jakartamigration.intellij.service.AdvancedScanningService;
 import adrianmikula.jakartamigration.risk.RiskScoringService;
 import adrianmikula.jakartamigration.risk.EnhancedTestCoverageAnalysisService;
@@ -17,6 +18,8 @@ import org.jetbrains.annotations.NotNull;
 
 import javax.swing.*;
 import java.awt.*;
+import adrianmikula.jakartamigration.dependencyanalysis.util.BuildFileDiscovery;
+
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -424,6 +427,8 @@ public class GaugePanel {
         int criticalModulesTested = estimateCriticalModulesTested();
         
         // Pass empty scan findings to exclude them from calculation
+        Map<String, Integer> deploymentArtifacts = getDeploymentArtifacts();
+        int moduleCount = getModuleCount();
         RiskScoringService.RiskScore riskScore = riskScoringService.calculateRiskScore(
             new HashMap<>(), // Empty scan findings - excluded from risk calculation
             depIssues,
@@ -431,7 +436,9 @@ public class GaugePanel {
             platformRiskScore,
             testFileCount,
             integrationTestCount,
-            criticalModulesTested
+            criticalModulesTested,
+            deploymentArtifacts,
+            moduleCount
         );
         int newScore = (int) Math.round(riskScore.totalScore());
         
@@ -585,14 +592,11 @@ public class GaugePanel {
             if (depSummary.getNoJakartaSupportCount() != null) {
                 knownDeps += depSummary.getNoJakartaSupportCount();
             }
-            if (depSummary.getBlockerDependencies() != null) {
-                knownDeps += depSummary.getBlockerDependencies();
-            }
             knownPercentage = (knownDeps * 100) / totalDeps;
         }
 
-        int unknownDeps = totalDeps - (depSummary != null && depSummary.getOrganisationalDependencies() != null 
-            ? depSummary.getOrganisationalDependencies() : 0);
+        int unknownDeps = depSummary != null && depSummary.getUnknownReviewCount() != null
+            ? depSummary.getUnknownReviewCount() : 0;
 
         // Update labels with color coding
         updateBulletLabel(confidenceScansLabel, "Scans completed", knownPercentage,
@@ -623,9 +627,6 @@ public class GaugePanel {
         if (depSummary.getNoJakartaSupportCount() != null) {
             knownDeps += depSummary.getNoJakartaSupportCount();
         }
-        if (depSummary.getBlockerDependencies() != null) {
-            knownDeps += depSummary.getBlockerDependencies();
-        }
         return (knownDeps * 100) / totalDeps;
     }
 
@@ -648,16 +649,7 @@ public class GaugePanel {
             return 0;
         }
 
-        int totalFindings = summary.getJpaCount() +
-                           summary.getBeanValidationCount() +
-                           summary.getServletJspCount() +
-                           summary.getCdiInjectionCount() +
-                           summary.getBuildConfigCount() +
-                           summary.getRestSoapCount() +
-                           summary.getDeprecatedApiCount() +
-                           summary.getSecurityApiCount() +
-                           summary.getJmsMessagingCount() +
-                           summary.getConfigFileCount();
+        int totalFindings = summary.getTotalSourceIssues() + summary.getTotalConfigIssues();
 
         if (totalFindings <= 0) {
             return 0;
@@ -774,35 +766,7 @@ public class GaugePanel {
         if (summary == null) {
             return 0;
         }
-
-        int issuesWithRecipes = 0;
-
-        Map<String, Integer> scanTypeCounts = new HashMap<>();
-        scanTypeCounts.put("jpa", summary.getJpaCount());
-        scanTypeCounts.put("beanValidation", summary.getBeanValidationCount());
-        scanTypeCounts.put("servletJsp", summary.getServletJspCount());
-        scanTypeCounts.put("cdiInjection", summary.getCdiInjectionCount());
-        scanTypeCounts.put("restSoap", summary.getRestSoapCount());
-        scanTypeCounts.put("securityApi", summary.getSecurityApiCount());
-        scanTypeCounts.put("jmsMessaging", summary.getJmsMessagingCount());
-        scanTypeCounts.put("buildConfig", summary.getBuildConfigCount());
-        scanTypeCounts.put("configFiles", summary.getConfigFileCount());
-        scanTypeCounts.put("deprecatedApi", summary.getDeprecatedApiCount());
-        scanTypeCounts.put("transitiveDependency", summary.getTransitiveDependencyCount());
-
-        String[] scanTypesWithRecipes = {
-            "jpa", "beanValidation", "servletJsp", "cdiInjection", "restSoap",
-            "securityApi", "jmsMessaging", "buildConfig", "configFiles", "deprecatedApi"
-        };
-
-        for (String scanType : scanTypesWithRecipes) {
-            Integer count = scanTypeCounts.get(scanType);
-            if (count != null && count > 0) {
-                issuesWithRecipes += count;
-            }
-        }
-
-        return issuesWithRecipes;
+        return summary.getTotalIssuesWithRecipes();
     }
 
     private int calculateEffortScore() {
@@ -955,6 +919,42 @@ public class GaugePanel {
             LOG.warn("Could not calculate platform risk: " + e.getMessage());
             return 1.0; // Default low risk
         }
+    }
+
+    /**
+     * Counts the number of internal/organisation Maven and Gradle modules.
+     *
+     * @return Number of build files (pom.xml, build.gradle, build.gradle.kts) in the project
+     */
+    private int getModuleCount() {
+        try {
+            if (project != null && project.getBasePath() != null) {
+                java.nio.file.Path projectPath = java.nio.file.Paths.get(project.getBasePath());
+                return BuildFileDiscovery.discoverBuildFiles(projectPath).size();
+            }
+        } catch (Exception e) {
+            LOG.warn("Could not count project modules: " + e.getMessage());
+        }
+        return 0;
+    }
+
+    /**
+     * Gets the deployment artifact counts from the platform scan result.
+     *
+     * @return Map of artifact type (jar, war, ear) to counts, or empty map if not available
+     */
+    private Map<String, Integer> getDeploymentArtifacts() {
+        try {
+            if (platformsTabComponent != null) {
+                var platformResult = platformsTabComponent.getCurrentScanResult();
+                if (platformResult != null && platformResult.getDeploymentArtifacts() != null) {
+                    return platformResult.getDeploymentArtifacts();
+                }
+            }
+        } catch (Exception e) {
+            LOG.warn("Could not retrieve deployment artifacts: " + e.getMessage());
+        }
+        return Map.of();
     }
 
     private int estimateIntegrationTestCount() {

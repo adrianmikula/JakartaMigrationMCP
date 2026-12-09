@@ -148,21 +148,38 @@ public class SupportComponent {
             supportUrls.getProperty("linkedin.profile.description", "Connect with the plugin author"),
             supportUrls.getProperty("linkedin.profile.url", "https://www.linkedin.com/in/adrianmikula/")
         );
-        
+
+        // Migration Risk Audit (settings / help menu CTA)
+        JPanel auditPanel = createLinkPanel(
+            supportUrls.getProperty("audit.landing.title", "Migration Risk Audit"),
+            supportUrls.getProperty("audit.landing.description",
+                    "Stuck on the migration? Get a migration plan from the plugin author — 48-hour turnaround, money-back guarantee."),
+            supportUrls.getProperty("audit.landing.url", "https://codemedicconsulting.netlify.app/?panel=services&item=jakarta-migration")
+        );
+
         // Sponsor link
         JPanel sponsorPanel = createLinkPanel(
-            supportUrls.getProperty("sponsor.project.title", "Sponsor This Project"),
-            supportUrls.getProperty("sponsor.project.description", "Support development of Jakarta EE migration tools"),
+            supportUrls.getProperty("sponsor.project.title", "Sponsor on GitHub"),
+            supportUrls.getProperty("sponsor.project.description", "Support development via GitHub Sponsors"),
             supportUrls.getProperty("sponsor.project.url", "https://github.com/sponsors/adrianmikula")
         );
-        
+
+        // Related product link
+        JPanel slopguardPanel = createLinkPanel(
+            supportUrls.getProperty("related.slopguard.title", "SlopGuard (formerly EntropyGuard)"),
+            supportUrls.getProperty("related.slopguard.description", "AI-powered code quality guard for IntelliJ IDEA"),
+            supportUrls.getProperty("related.slopguard.url", "https://plugins.jetbrains.com/plugin/31227-slopguard-formerly-entropyguard-")
+        );
+
         linksPanel.add(jakartaPanel);
         linksPanel.add(migrationPanel);
         linksPanel.add(compatibilityPanel);
         linksPanel.add(githubPanel);
         linksPanel.add(pluginPanel);
         linksPanel.add(linkedinPanel);
+        linksPanel.add(auditPanel);
         linksPanel.add(sponsorPanel);
+        linksPanel.add(slopguardPanel);
         
         // Create buttons and experimental features panel
         JPanel controlPanel = new JPanel();

@@ -1,6 +1,12 @@
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
 import java.io.File
+import java.util.jar.JarFile
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
+import java.nio.charset.StandardCharsets
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 
 plugins {
     id("org.jetbrains.intellij") version "1.17.3"
@@ -12,17 +18,14 @@ plugins {
 }
 tasks.withType<JacocoReport> {
     dependsOn("test")
-    
-    // Include both original and instrumented classes for Jacoco report.
-    // The IntelliJ plugin instruments classes for forms and @NotNull, 
-    // and tests often use these instrumented classes.
+
+    // The IntelliJ plugin instruments classes for forms and @NotNull.
+    // Use only the instrumented classes to avoid duplicate-class errors
+    // and to match the bytecode used by the test runtime.
     classDirectories.setFrom(
-        files(
-            "$buildDir/classes/java/main",
-            "$buildDir/instrumented/instrumentCode"
-        )
+        files(layout.buildDirectory.dir("instrumented/instrumentCode").get().asFile)
     )
-    
+
     reports {
         xml.required.set(true)
         html.required.set(true)
@@ -95,9 +98,9 @@ tasks.named("classpathIndexCleanup") {
 tasks.register<JavaExec>("runFastTests") {
     group = "verification"
     description = "Runs fast subset of tests for quick feedback"
-    
+
     dependsOn("compileTestJava")
-    
+
     classpath = sourceSets.test.get().runtimeClasspath
     mainClass = "org.junit.platform.console.ConsoleLauncher"
     args = listOf(
@@ -126,6 +129,11 @@ dependencies {
     // Using 'api' to include classes in the final plugin JAR
     api(project(":premium-core-engine"))
     
+    // Premium Experiment Engine - local project dependency (Proprietary)
+    // Contains experiment engine for testing refactor sequences with testcontainers
+    // Using 'api' to include classes in the final plugin JAR
+    api(project(":premium-experiment-engine"))
+    
     // UI Testing dependencies
     testImplementation("org.junit.jupiter:junit-jupiter:5.10.0")
     testRuntimeOnly("org.junit.jupiter:junit-jupiter-engine:5.10.0")
@@ -150,17 +158,36 @@ dependencies {
 }
 
 intellij {
-    version = "2024.3"
     type = "IC"
     plugins = listOf("com.intellij.java")
+    downloadSources = false
+    // Allow an optional env var to move the large IDE dependency cache to another drive
+    // (e.g. when the home partition is low on disk space). Falls back to the Gradle cache.
+    ideaDependencyCachePath.set(System.getenv("JAKARTA_IDE_CACHE")
+        ?: "${System.getProperty("user.home")}/.gradle/caches/intellij-ides")
+    // When IDEA_HOME env var is set (CI), use pre-downloaded IDE to avoid slow download blocking configuration
+    val ideaHome = System.getenv("IDEA_HOME")
+    if (ideaHome != null && File(ideaHome).isDirectory) {
+        localPath = ideaHome
+    } else {
+        version = "2024.3"
+    }
 }
 
 // Configure Plugin Verifier to check compatibility against latest version of each year
 tasks.withType<org.jetbrains.intellij.tasks.RunPluginVerifierTask> {
     ideVersions.set(listOf(
         "IC-2024.3",    // Latest 2024 release
-        "IC-2025.1.1"   // Latest 2025 release
+        "IC-2025.1",    // 2025.1 release
+        "IC-2025.2",    // 2025.2 release
+        "IC-2025.3"     // Latest 2025 release
     ))
+    // Allow an optional env var to move the large verifier IDE downloads to another drive.
+    System.getenv("JAKARTA_VERIFIER_IDE_CACHE")?.let {
+        downloadDir.set(it)
+    }
+    // Pin verifier version to avoid the "plugin descriptor 'plugin.xml' is not found" bug in 1.391/1.393
+    verifierVersion.set("1.394")
     // No failureLevel override - fail on all compatibility problems (strict mode)
 }
 
@@ -178,6 +205,7 @@ tasks.named<org.jetbrains.intellij.tasks.PrepareSandboxTask>("prepareSandbox") {
 
 tasks {
     patchPluginXml {
+        version.set(project.version.toString())
         sinceBuild.set(providers.gradleProperty("intellij.sinceBuild").orElse("243"))
         untilBuild.set(providers.gradleProperty("intellij.untilBuild").orElse(""))
     }
@@ -187,7 +215,7 @@ tasks {
     val projectVersion = project.version.toString()
     
     // Create build info file using a simple file task
-    val generateBuildInfo = register<DefaultTask>("generateBuildInfo") {
+    register<DefaultTask>("generateBuildInfo") {
         description = "Generates build info properties file"
         group = "build"
         
@@ -212,11 +240,10 @@ tasks {
         onlyIf { false }
     }
     
-    // Disable problematic tasks that cause connectivity issues
-    tasks {
-        named("initializeIntelliJPlugin") {
-            enabled = false
-        }
+    // The runIde task depends on initializeIntelliJPlugin to extract the
+    // coroutines-javaagent.jar. Keep it enabled for local sandbox runs.
+    project.tasks.named("initializeIntelliJPlugin") {
+        enabled = true
     }
 
     // Configure JUnit Jupiter for testing
@@ -280,6 +307,7 @@ tasks {
         include("**/*ComponentTest.class")
         include("**/*License*Test.class")
         include("**/*ServiceProgressTest.class")
+        include("**/*PerformanceTest.class")
         include("**/*ListenerTest.class")
         include("**/*Mcp*Test.class")
         include("**/*ActivityTest.class")
@@ -315,6 +343,7 @@ tasks {
         include("**/*ComponentTest.class")
         include("**/*License*Test.class")
         include("**/*ServiceProgressTest.class")
+        include("**/*PerformanceTest.class")
         include("**/*ListenerTest.class")
         include("**/*Mcp*Test.class")
         include("**/*ActivityTest.class")
@@ -354,6 +383,7 @@ tasks {
         include("**/*ComponentTest.class")
         include("**/*License*Test.class")
         include("**/*ServiceProgressTest.class")
+        include("**/*PerformanceTest.class")
         include("**/*ListenerTest.class")
         include("**/*Mcp*Test.class")
         include("**/*ActivityTest.class")
@@ -388,6 +418,7 @@ tasks {
         include("**/*ComponentTest.class")
         include("**/*License*Test.class")
         include("**/*ServiceProgressTest.class")
+        include("**/*PerformanceTest.class")
         include("**/*ListenerTest.class")
         include("**/*Mcp*Test.class")
         include("**/*ActivityTest.class")
@@ -486,7 +517,7 @@ tasks.withType<Jar> {
 // Create a task to generate MCP tool definitions JSON
 tasks.register("generateMcpToolsJson") {
     doLast {
-        val toolsJson = File(project.buildDir, "mcp-tools.json")
+        val toolsJson = layout.buildDirectory.file("mcp-tools.json").get().asFile
         toolsJson.parentFile.mkdirs()
         toolsJson.writeText("""
             |{
@@ -680,7 +711,6 @@ tasks.register("buildDevPlugin") {
     
     // Set development environment
     doLast {        
-        project.ext.set("environment", "dev")
         println("\n=== Building in DEV MODE (skipping all licensing checks) ===")
         
         // Build and run
@@ -688,72 +718,6 @@ tasks.register("buildDevPlugin") {
         
         println("\n=== Development Build Complete ===")
         println("Plugin built with development configuration (no licensing checks)")
-    }
-}
-
-/**
- * Disable product descriptor for development (prevents license dialog)
- * 
- * Usage: ./gradlew :premium-intellij-plugin:disableProductDescriptor --no-configuration-cache
- */
-tasks.register<DefaultTask>("disableProductDescriptor") {
-    group = "build"
-    description = "Disable product descriptor to prevent license dialog during development"
-    
-    doLast {
-        val pluginXml = file("src/main/resources/META-INF/plugin.xml")
-        if (!pluginXml.exists()) {
-            println(" plugin.xml not found at ${pluginXml.absolutePath}")
-            return@doLast
-        }
-        
-        val content = pluginXml.readText()
-        
-        if (content.contains("<!-- <product-descriptor")) {
-            println(" Product descriptor is already disabled for development")
-        } else {
-            // Comment out the product descriptor
-            val updatedContent = content.replace(
-                "<product-descriptor code=\"PJAKARTAMIGRATI\" release-date=\"20250326\" release-version=\"108\"/>",
-                "<!-- <product-descriptor code=\"PJAKARTAMIGRATI\" release-date=\"20250326\" release-version=\"108\"/> -->"
-            )
-            
-            pluginXml.writeText(updatedContent)
-            println(" Product descriptor disabled - no license dialog during development")
-        }
-    }
-}
-
-/**
- * Enable product descriptor for production
- * 
- * Usage: ./gradlew :premium-intellij-plugin:enableProductDescriptor --no-configuration-cache
- */
-tasks.register<DefaultTask>("enableProductDescriptor") {
-    group = "build"
-    description = "Enable product descriptor for production builds"
-    
-    doLast {
-        val pluginXml = file("src/main/resources/META-INF/plugin.xml")
-        if (!pluginXml.exists()) {
-            println(" plugin.xml not found at ${pluginXml.absolutePath}")
-            return@doLast
-        }
-        
-        val content = pluginXml.readText()
-        
-        if (content.contains("<product-descriptor code=\"PJAKARTAMIGRATI\"") && !content.contains("<!-- <product-descriptor")) {
-            println(" Product descriptor is already enabled for production")
-        } else {
-            // Uncomment the product descriptor
-            val updatedContent = content.replace(
-                "<!-- <product-descriptor code=\"PJAKARTAMIGRATI\" release-date=\"20250326\" release-version=\"108\"/> -->",
-                "<product-descriptor code=\"PJAKARTAMIGRATI\" release-date=\"20250326\" release-version=\"108\"/>"
-            )
-            
-            pluginXml.writeText(updatedContent)
-            println(" Product descriptor enabled - ready for production")
-        }
     }
 }
 
@@ -770,7 +734,6 @@ tasks.register("runIdeDev") {
     dependsOn("runIde")
     
     doFirst {
-        project.ext.set("environment", "dev")
         println("\n=== Running IDE in DEV MODE (skipping all licensing checks) ===")
         println("Dev tab will be available with premium simulation settings")
     }
@@ -779,6 +742,7 @@ tasks.register("runIdeDev") {
 // Configure the standard runIde task with development mode
 tasks.named<org.jetbrains.intellij.tasks.RunIdeTask>("runIde") {
     systemProperty("jakarta.migration.mode", "dev")
+    
 }
 
 /**
@@ -794,7 +758,6 @@ tasks.register<org.jetbrains.intellij.tasks.RunIdeTask>("runIdeDemo") {
     systemProperty("jakarta.migration.mode", "demo")
     
     doFirst {
-        project.ext.set("environment", "demo")
         println("\n=== Running IDE in DEMO MODE (JetBrains Demo Marketplace) ===")
         println("NOTE: Make sure product descriptor is enabled in plugin.xml")
         println("Run: .\\fix-license-dialog.bat enable if needed")
@@ -815,7 +778,6 @@ tasks.register<org.jetbrains.intellij.tasks.RunIdeTask>("runIdeDevPremium") {
     systemProperty("jakarta.migration.dev.simulate_premium", "true")
     
     doFirst {
-        project.ext.set("environment", "dev")
         println("\n=== Running IDE in DEV MODE with PREMIUM SIMULATION ===")
         println("Dev tab will be available with premium simulation ENABLED by default")
     }
@@ -830,14 +792,10 @@ tasks.register<org.jetbrains.intellij.tasks.RunIdeTask>("runIdeProd") {
     group = "build"
     description = "Run IDE in production marketplace mode (production - uses JetBrains Production Marketplace)"
     
-    // Enable product descriptor for production marketplace
-    dependsOn("enableProductDescriptor")
-    
     // Set production environment system properties
     systemProperty("jakarta.migration.mode", "production")
     
     doFirst {
-        project.ext.set("environment", "production")
         println("\n=== Running IDE in PRODUCTION MODE (JetBrains Production Marketplace) ===")
     }
 }
@@ -859,7 +817,6 @@ tasks.register("buildProductionPlugin") {
     
     // Set production environment
     doLast {
-        project.ext.set("environment", "production")
         println("\n=== Building in PRODUCTION MODE (JetBrains Production Marketplace) ===")
         
         // Build and run
