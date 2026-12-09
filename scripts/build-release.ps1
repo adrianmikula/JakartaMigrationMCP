@@ -30,10 +30,18 @@ if (-not (Test-Path "gradlew.bat") -and -not (Test-Path "gradlew")) {
 }
 Write-Host ""
 
-# Get version from gradle.properties (single source of truth)
+# Sync versions first
+& node "$ScriptDir\sync-versions.js" 2>$null
+if ($LASTEXITCODE -ne 0) { Write-Host "[WARN] Version sync script failed, continuing..." -ForegroundColor Yellow }
+
+# Get version from gradle.properties (source of truth)
 $VersionLine = Select-String -Path "gradle.properties" -Pattern '^version=' | Select-Object -First 1
 $Version = if ($VersionLine) {
-    $VersionLine.Line -replace '^version=', ''
+    if ($VersionLine.Line -match '^version=([^#\s]+)') {
+        $matches[1]
+    } else {
+        "1.0.0-SNAPSHOT"
+    }
 } else {
     "1.0.0-SNAPSHOT"
 }
@@ -96,7 +104,7 @@ $JarFiles = Get-ChildItem -Path "community-mcp-server\build\libs" -Filter "*.jar
 $JarFile = $JarFiles | Select-Object -First 1
 
 if (-not $JarFile) {
-        Write-Host "[ERROR] JAR file not found in build\libs\" -ForegroundColor Red
+        Write-Host "[ERROR] JAR file not found in community-mcp-server\build\libs\" -ForegroundColor Red
     exit 1
 }
 
@@ -160,12 +168,6 @@ if (Test-Path $PackageJsonPath) {
                 Write-Host "   - $file" -ForegroundColor Yellow
             }
         }
-    }
-    
-    # Check if repository URL is still placeholder
-    if ($PackageJson.repository.url -like "*your-org*" -or $PackageJson.repository.url -like "*your-repo*") {
-        Write-Host "[WARN] package.json repository URL is still a placeholder" -ForegroundColor Yellow
-        Write-Host "   Update it with your actual GitHub repository URL before publishing" -ForegroundColor Yellow
     }
     
     # Check if main/bin files exist

@@ -1,6 +1,7 @@
 plugins {
     `java-library`
     // id("com.github.spotbugs") version "6.0.25" // Disabled due to slow configuration
+    // id("net.ltgt.errorprone") version "4.1.0" // Disabled due to configuration issues
 }
 
 dependencies {

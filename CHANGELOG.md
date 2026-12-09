@@ -5,6 +5,17 @@ All notable changes to the Jakarta Migration IntelliJ plugin will be documented 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+- **Community dependency analysis**: `SimpleNamespaceClassifier` no longer misclassifies Spring Boot / Spring Framework artifacts with unresolvable versions as `JAVAX`. Artifacts with `"unknown"` or `${...}` versions are now correctly classified as `UNKNOWN`, preventing false-positive `NO_JAKARTA_EQUIVALENT` blockers.
+- **Community Gradle parser**: `MavenDependencyGraphBuilder` now loads and resolves `gradle/libs.versions.toml` version catalogs and skips `platform(...)` / `project(...)` references.
+
+### Added
+- **Premium dependency resolution**: New `PremiumDependencyGraphBuilder` in `premium-core-engine` runs actual `mvn dependency:tree` / `gradle dependencies` commands for accurate resolved-dependency graphs, then automatically falls back to the community regex parser when build tools are unavailable.
+- **Premium MCP server integration**: `PremiumDependencyAnalysisModule` and `PremiumMcpConfiguration` wire the build-tool-based resolver into the premium MCP server as the primary `DependencyAnalysisModule`.
+- **Roadmap documentation**: Added `docs/roadmap/dependency-resolution-fallback.md` documenting the 3-tier fallback strategy and future improvements.
+
 ## [1.1.2] - 2026-08-09
 
 ### Added
