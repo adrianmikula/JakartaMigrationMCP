@@ -200,17 +200,25 @@ Full efficiency tweaks are documented in AgentRules/EFFICIENCY.md and docs/ai/fa
 
 ## Referenced Skills (AgentSkills)
 
-This repo builds on skills published in [adrianmikula/AgentSkills](https://github.com/adrianmikula/AgentSkills). Where they apply:
+This repo builds on skills published in [adrianmikula/AgentSkills](https://github.com/adrianmikula/AgentSkills).
+
+> **Local checkout first:** before fetching skill files from GitHub, check whether the AgentSkills repo is already checked out locally (e.g. a sibling directory such as `../AgentSkills` / `../AgentSkills-main`, or any local clone the user points you to). Prefer the local copy — it may be ahead of or diverged from `main` on GitHub — and only fall back to the GitHub URLs below when no local checkout exists.
+
+Where they apply:
 
 | Skill | Source | When to apply here |
 |-------|--------|--------------------|
 | agent-orchestrator | [agent-orchestrator/Skill.md](https://github.com/adrianmikula/AgentSkills/blob/main/agent-orchestrator/Skill.md) | Multi-issue work coordinated through GitHub issues → branches/worktrees → PRs with human review gates. Async background subagents, task deduplication, resource limits, PR health/review polling. Default to local agents; never approve destructive git/system commands. |
 | upstream-reference | [upstream-reference/Skill.md](https://github.com/adrianmikula/AgentSkills/blob/main/upstream-reference/Skill.md) | Before designing or auditing critical flows — migration analysis pipelines, state machines, dependency resolution, retries/idempotency, webhook/sync semantics. Find mature upstream implementations, mirror their documented invariants, derive test scenarios. Verify mode audits existing code/tests against an upstream contract. Vendor docs outrank wrappers; prefer service > vendored > pattern adoption. |
 | optimise-agentic-coding | [optimise-agentic-coding/Skill.md](https://github.com/adrianmikula/AgentSkills/blob/main/optimise-agentic-coding/Skill.md) | The 5-layer optimization this repo's agent setup is based on (COMMANDS.md, COMMON_ISSUES.md, MCP configs, signal-vs-confidence CI). For Java/Gradle projects: watch multi-module configure-on-demand overhead. Stack resource: `resources/stack-java.md`. |
+| code-conventions-aligner | [code-conventions-aligner/Skill.md](https://github.com/adrianmikula/AgentSkills/blob/main/code-conventions-aligner/Skill.md) | Enforcing the shared cross-project convention catalog (naming, URLs, schemas, CI/CD, git workflow incl. commit approval and message drafting, telemetry, error routing, config, testing, security, release, AI autonomy, docs). Reference mode applies built-in conventions directly; `.conventions/` operational mode only if explicitly requested. |
+| build-intellij-plugin | [build-intellij-plugin/Skill.md](https://github.com/adrianmikula/AgentSkills/blob/main/build-intellij-plugin/Skill.md) | Any IntelliJ Platform plugin work in this repo: scaffolding, plugin.xml wiring, fixture/unit tests, multi-IDE-version CI, since/until-build compatibility, marketplace packaging, and platform gotchas (EDT threading, PSI read actions, service scopes, deprecated APIs, per-language parser dispatch). |
 
 ### Guidance
 
 - **Orchestrated multi-issue work**: follow agent-orchestrator — one subagent per GitHub issue, isolated worktree, PR for every change, never merge without human approval. Commands in `COMMANDS.md` are the approved fast-path list for subagents.
 - **Migration-critical logic** (javax→jakarta analysis, dependency compatibility, recipe application): run upstream-reference design mode before finalizing — align semantics with proven implementations (e.g., OpenRewrite recipes, Eclipse Transformer) rather than inventing them. Record the upstream consulted in the PR description.
 - **Agentic velocity**: this file, `COMMANDS.md`, `docs/troubleshooting/COMMON_ISSUES.md`, and the MCP configs already implement optimise-agentic-coding Layers 3–5. If iterating feels slow, re-run that skill's audit (Layer 4 gaps: `docs/decisions/`, `docs/standards/`, spec files under `docs/spec/`).
+- **Cross-project conventions** (naming, git/commit workflow, CI/CD shape, error routing): apply code-conventions-aligner in reference mode — its built-in convention catalog is the source of truth. Do not create `.conventions/` state in this repo unless explicitly asked.
+- **IntelliJ plugin surfaces** (the `*-intellij` modules, plugin.xml, marketplace packaging, IDE-version CI): apply build-intellij-plugin — verify changes against the built artifact's `plugin.xml`, not just sources; respect the open-core licensing split (community vs premium modules).
 
