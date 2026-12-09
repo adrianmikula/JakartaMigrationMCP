@@ -130,6 +130,14 @@ We use a single plugin build that targets IntelliJ 2023.3.4 with open-ended comp
 
 ---
 
+## MCP Transports
+
+### SSE/Streamable-HTTP Auth Token Validation — Decision Needed
+
+The custom SSE and Streamable-HTTP controllers in `community-mcp-server` parse the `Authorization` header but never validate the token. Whether auth is required for these transports is an open decision — see [MCP SSE Auth Token Validation](mcp-sse-auth-token-validation.md).
+
+---
+
 ## Agentic Velocity
 
 The following improvements for AI agent-assisted development are documented separately:

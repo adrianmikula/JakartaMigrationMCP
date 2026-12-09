@@ -189,4 +189,4 @@ Verify error reporting works:
 
 - [Error Reporting Issues](../troubleshooting/COMMON_ISSUES.md#error-reporting-issues)
 - [Testing Guidelines](../TESTiNG.md)
-- [Architecture Guidelines](../AgentRules/ARCHITECTURE.md)
+- [Architecture Decision Records](../adr/)

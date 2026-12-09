@@ -130,7 +130,7 @@ Antigravity uses a similar configuration format. Add to your Antigravity MCP con
 You can customize the behavior using environment variables:
 
 - `JAKARTA_MCP_VERSION` - Override the JAR version to download (default: from package.json)
-- `GITHUB_REPO` - Override the GitHub repository (default: `your-org/JakartaMigrationMCP`)
+- `GITHUB_REPO` - Override the GitHub repository (default: `adrianmikula/JakartaMigrationMCP`)
 - `JAVA_HOME` - Override Java installation path
 
 ## Troubleshooting
@@ -181,7 +181,7 @@ If you prefer to download and run the JAR manually:
 
 1. Download the JAR from GitHub Releases:
    ```
-   https://github.com/your-org/JakartaMigrationMCP/releases
+   https://github.com/adrianmikula/JakartaMigrationMCP/releases
    ```
 
 2. Run the JAR:
@@ -237,6 +237,6 @@ You can manually delete this directory to free up space.
 ## Support
 
 For issues, questions, or contributions:
-- GitHub Issues: [Create an issue](https://github.com/your-org/JakartaMigrationMCP/issues)
+- GitHub Issues: [Create an issue](https://github.com/adrianmikula/JakartaMigrationMCP/issues)
 - Documentation: See `README.md` and other docs in the `docs/` directory
 

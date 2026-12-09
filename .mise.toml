@@ -62,10 +62,6 @@ description = "Run all module tests"
 run_windows = "gradlew.bat test -Djakarta.migration.mode=dev"
 run = "gradle test -Djakarta.migration.mode=dev --no-configuration-cache"
 
-# NOTE: fast-test targets only community-core-engine and premium-core-engine.
-# community-mcp-server and premium-mcp-server have broken transitive deps
-# (spring-boot-devtools missing version) that cause configuration cache failures.
-# --configure-on-demand skips configuring unused projects for faster startup.
 # NOTE: fast-test targets all 5 modules with --configure-on-demand for faster startup.
 [tasks.fast-test]
 description = "Run fast tests only (excludes @Tag(slow)) - ~2.0s cold, ~1.9s warm"

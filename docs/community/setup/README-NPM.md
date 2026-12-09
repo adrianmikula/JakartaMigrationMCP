@@ -140,7 +140,7 @@ Or use `node index.js` directly.
 
 ```bash
 # Clone the repository
-git clone https://github.com/your-org/JakartaMigrationMCP.git
+git clone https://github.com/adrianmikula/JakartaMigrationMCP.git
 cd JakartaMigrationMCP
 
 # Build the JAR
@@ -177,6 +177,6 @@ MIT
 
 ## Support
 
-- GitHub Issues: [Create an issue](https://github.com/your-org/JakartaMigrationMCP/issues)
+- GitHub Issues: [Create an issue](https://github.com/adrianmikula/JakartaMigrationMCP/issues)
 - Documentation: See `docs/` directory
 
