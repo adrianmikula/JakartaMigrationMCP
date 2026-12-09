@@ -3,6 +3,7 @@ package adrianmikula.jakartamigration.intellij.ui.components;
 import adrianmikula.jakartamigration.analytics.service.UsageService;
 import adrianmikula.jakartamigration.analytics.service.UserIdentificationService;
 import adrianmikula.jakartamigration.intellij.util.NotificationHelper;
+import com.intellij.openapi.diagnostic.Logger;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.ui.Messages;
 
@@ -15,6 +16,8 @@ import java.awt.event.ActionEvent;
  * Provides factory methods for creating upgrade buttons with standard styling and behavior.
  */
 public class PremiumUpgradeButton {
+
+    private static final Logger LOG = Logger.getInstance(PremiumUpgradeButton.class);
 
     // Standard colors for premium upgrade buttons
     private static final Color YELLOW_BACKGROUND = new Color(255, 215, 0);
@@ -202,7 +205,7 @@ public class PremiumUpgradeButton {
             usageService.trackUpgradeClick(source, currentUiTab);
         } catch (Exception e) {
             // Log error but don't prevent the upgrade action
-            System.err.println("Failed to track upgrade click analytics: " + e.getMessage());
+            LOG.warn("Failed to track upgrade click analytics", e);
         }
     }
 }

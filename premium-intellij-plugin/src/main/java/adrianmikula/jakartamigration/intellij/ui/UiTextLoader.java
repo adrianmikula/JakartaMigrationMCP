@@ -1,5 +1,6 @@
 package adrianmikula.jakartamigration.intellij.ui;
 
+import com.intellij.openapi.diagnostic.Logger;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
@@ -13,6 +14,7 @@ import java.util.Properties;
  */
 public final class UiTextLoader {
 
+    private static final Logger LOG = Logger.getInstance(UiTextLoader.class);
     private static final Properties UI_TEXT = new Properties();
     private static final Properties STRATEGIES = new Properties();
     private static final Properties PHASES = new Properties();
@@ -36,10 +38,10 @@ public final class UiTextLoader {
             if (is != null) {
                 props.load(is);
             } else {
-                System.err.println("Warning: Could not find property file: " + filename);
+                LOG.warn("Could not find property file: " + filename);
             }
         } catch (IOException e) {
-            System.err.println("Error loading property file " + filename + ": " + e.getMessage());
+            LOG.warn("Error loading property file " + filename, e);
         }
     }
 

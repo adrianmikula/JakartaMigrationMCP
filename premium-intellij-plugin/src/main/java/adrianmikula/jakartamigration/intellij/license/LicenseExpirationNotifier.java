@@ -173,7 +173,7 @@ public class LicenseExpirationNotifier implements StartupActivity {
                         usageService.trackUpgradeClick("license_expiration_notifier", "Notification");
                     } catch (Exception ex) {
                         // Log error but don't prevent upgrade
-                        System.err.println("Failed to track upgrade click analytics: " + ex.getMessage());
+                        LOG.warn("Failed to track upgrade click analytics", ex);
                     }
                     openMarketplace();
                     notification.expire();

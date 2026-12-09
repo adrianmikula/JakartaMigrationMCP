@@ -515,7 +515,7 @@ public class BasicRefactorComponent {
                         usageService.trackUpgradeClick("refactor_credit_exhausted", "Refactor");
                     } catch (Exception e) {
                         // Log error but don't prevent upgrade
-                        System.err.println("Failed to track upgrade click analytics: " + e.getMessage());
+                        LOG.warn("Failed to track upgrade click analytics", e);
                     }
                     openMarketplace();
                 }
@@ -606,7 +606,7 @@ public class BasicRefactorComponent {
                         usageService.trackUpgradeClick("refactor_undo_credit_exhausted", "Refactor");
                     } catch (Exception e) {
                         // Log error but don't prevent upgrade
-                        System.err.println("Failed to track upgrade click analytics: " + e.getMessage());
+                        LOG.warn("Failed to track upgrade click analytics", e);
                     }
                     openMarketplace();
                 }

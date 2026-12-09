@@ -193,11 +193,11 @@ public class SupportComponent {
         // Initialize checkbox state based on current feature flag
         boolean currentState = adrianmikula.jakartamigration.intellij.config.FeatureFlags.getInstance().isExperimentalFeaturesEnabled();
         experimentalFeaturesCheckbox.setSelected(currentState);
-        System.out.println("DEBUG: Experimental features checkbox initialized to: " + currentState);
+        LOG.debug("Experimental features checkbox initialized to: " + currentState);
         
         experimentalFeaturesCheckbox.addActionListener(e -> {
             boolean enabled = experimentalFeaturesCheckbox.isSelected();
-            System.out.println("DEBUG: Experimental features checkbox changed to: " + enabled);
+            LOG.debug("Experimental features checkbox changed to: " + enabled);
             // Update the feature flag
             adrianmikula.jakartamigration.intellij.config.FeatureFlags.getInstance().setExperimentalFeaturesEnabled(enabled);
             // Refresh the UI to show/hide experimental tabs
@@ -207,7 +207,7 @@ public class SupportComponent {
             // Additionally, refresh experimental tabs specifically
             if (onExperimentalFeaturesChanged != null) {
                 onExperimentalFeaturesChanged.run();
-                System.out.println("DEBUG: Experimental tabs refreshed after checkbox change");
+                LOG.debug("Experimental tabs refreshed after checkbox change");
             }
         });
         experimentalPanel.add(experimentalFeaturesCheckbox);
@@ -220,11 +220,11 @@ public class SupportComponent {
         // Initialize checkbox state based on user preference (default to enabled)
         boolean usageMetricsEnabled = !userIdentificationService.isUsageMetricsOptedOut();
         usageMetricsCheckbox.setSelected(usageMetricsEnabled);
-        System.out.println("DEBUG: Usage metrics checkbox initialized to: " + usageMetricsEnabled);
+        LOG.debug("Usage metrics checkbox initialized to: " + usageMetricsEnabled);
         
         usageMetricsCheckbox.addActionListener(e -> {
             boolean enabled = usageMetricsCheckbox.isSelected();
-            System.out.println("DEBUG: Usage metrics checkbox changed to: " + enabled);
+            LOG.debug("Usage metrics checkbox changed to: " + enabled);
             // Update the user preference
             userIdentificationService.setUsageMetricsEnabled(enabled);
         });
@@ -238,11 +238,11 @@ public class SupportComponent {
         // Initialize checkbox state based on user preference (default to enabled)
         boolean errorReportingEnabled = !userIdentificationService.isErrorReportingOptedOut();
         errorReportingCheckbox.setSelected(errorReportingEnabled);
-        System.out.println("DEBUG: Error reporting checkbox initialized to: " + errorReportingEnabled);
+        LOG.debug("Error reporting checkbox initialized to: " + errorReportingEnabled);
         
         errorReportingCheckbox.addActionListener(e -> {
             boolean enabled = errorReportingCheckbox.isSelected();
-            System.out.println("DEBUG: Error reporting checkbox changed to: " + enabled);
+            LOG.debug("Error reporting checkbox changed to: " + enabled);
             // Update the user preference
             userIdentificationService.setErrorReportingEnabled(enabled);
         });
