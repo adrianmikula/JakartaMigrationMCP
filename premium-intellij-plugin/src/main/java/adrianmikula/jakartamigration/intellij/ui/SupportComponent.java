@@ -1,6 +1,8 @@
 package adrianmikula.jakartamigration.intellij.ui;
 
 import adrianmikula.jakartamigration.analytics.service.UserIdentificationService;
+import adrianmikula.jakartamigration.config.FeatureFlagsProperties;
+import adrianmikula.jakartamigration.config.ProductUrls;
 import adrianmikula.jakartamigration.intellij.ui.UIColors;
 import adrianmikula.jakartamigration.intellij.util.NotificationHelper;
 import com.intellij.openapi.diagnostic.Logger;
@@ -75,7 +77,7 @@ public class SupportComponent {
         } catch (IOException e) {
             LOG.error("Failed to load support URLs: " + e.getMessage());
             // Fallback to default values
-            supportUrls.setProperty("plugin.page.url", "https://plugins.jetbrains.com/plugin/30093-jakarta-migration");
+            supportUrls.setProperty("plugin.page.url", FeatureFlagsProperties.getMarketplaceUrl());
             supportUrls.setProperty("plugin.page.title", "IntelliJ Plugin Page");
             supportUrls.setProperty("plugin.page.description", "Download plugin and view documentation");
         }
@@ -139,7 +141,7 @@ public class SupportComponent {
         JPanel pluginPanel = createLinkPanel(
             supportUrls.getProperty("plugin.page.title", "IntelliJ Plugin Page"),
             supportUrls.getProperty("plugin.page.description", "Download plugin and view documentation"),
-            supportUrls.getProperty("plugin.page.url", "https://plugins.jetbrains.com/plugin/30093-jakarta-migration")
+            supportUrls.getProperty("plugin.page.url", FeatureFlagsProperties.getMarketplaceUrl())
         );
         
         // LinkedIn Profile link
@@ -161,7 +163,7 @@ public class SupportComponent {
         JPanel sponsorPanel = createLinkPanel(
             supportUrls.getProperty("sponsor.project.title", "Sponsor on GitHub"),
             supportUrls.getProperty("sponsor.project.description", "Support development via GitHub Sponsors"),
-            supportUrls.getProperty("sponsor.project.url", "https://github.com/sponsors/adrianmikula")
+            supportUrls.getProperty("sponsor.project.url", ProductUrls.getSponsorUrl())
         );
 
         // Related product link

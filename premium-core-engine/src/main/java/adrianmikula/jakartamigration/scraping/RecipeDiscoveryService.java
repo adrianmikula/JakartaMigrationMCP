@@ -1,5 +1,6 @@
 package adrianmikula.jakartamigration.scraping;
 
+import adrianmikula.jakartamigration.config.ProductUrls;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
@@ -26,10 +27,6 @@ import java.util.Map;
 public class RecipeDiscoveryService {
     
     private static final Logger log = LoggerFactory.getLogger(RecipeDiscoveryService.class);
-    
-    private static final String MODERNE_API_URL = "https://api.moderne.io/query";
-    private static final String GITHUB_API_URL = "https://api.github.com/repos/openrewrite/rewrite-migrate-java/contents/src/main/resources/META-INF/rewrite";
-    private static final String MAVEN_SEARCH_URL = "https://search.maven.org/solrsearch/select";
     
     private final ObjectMapper objectMapper;
     
@@ -63,7 +60,7 @@ public class RecipeDiscoveryService {
             requestBody.put("query", graphqlQuery);
             
             String jsonRequest = objectMapper.writeValueAsString(requestBody);
-            String jsonResponse = makeHttpRequest(MODERNE_API_URL, "POST", jsonRequest);
+            String jsonResponse = makeHttpRequest(ProductUrls.getModerneApiUrl(), "POST", jsonRequest);
             
             List<RecipeMetadata> recipes = new ArrayList<>();
             if (jsonResponse != null) {
@@ -101,7 +98,7 @@ public class RecipeDiscoveryService {
         
         try {
             // Fetch the directory contents first
-            String directoryResponse = makeHttpRequest(GITHUB_API_URL, "GET", null);
+            String directoryResponse = makeHttpRequest(ProductUrls.getGitHubRewriteApiUrl(), "GET", null);
             
             List<RecipeMapping> mappings = new ArrayList<>();
             
@@ -140,7 +137,7 @@ public class RecipeDiscoveryService {
         log.info("Discovering new Jakarta artifacts from Maven Central");
         
         try {
-            String query = String.format("%s?q=g:jakarta.*&rows=50&sort=timestamp desc", MAVEN_SEARCH_URL);
+            String query = String.format("%s?q=g:jakarta.*&rows=50&sort=timestamp desc", ProductUrls.getMavenCentralApiUrl());
             String response = makeHttpRequest(query, "GET", null);
             
             List<JakartaArtifact> artifacts = new ArrayList<>();

@@ -1,5 +1,6 @@
 package adrianmikula.jakartamigration.pdfreporting.snippet;
 
+import adrianmikula.jakartamigration.config.ProductUrls;
 import lombok.extern.slf4j.Slf4j;
 
 import java.util.List;
@@ -71,7 +72,7 @@ public class ReportAssembler {
             <title>%s</title>
             <meta charset="UTF-8"></meta>
             <meta name="viewport" content="width=device-width, initial-scale=1.0"></meta>
-            <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
+            <script src="%s"></script>
             <style>
                 body {
                     font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
@@ -536,7 +537,7 @@ public class ReportAssembler {
                     .container { box-shadow: none; }
                 }
             </style>
-            """, escapeHtml(reportTitle));
+            """, escapeHtml(reportTitle), ProductUrls.getChartJsCdnUrl());
     }
     
     /**

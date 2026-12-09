@@ -1,5 +1,6 @@
 package adrianmikula.jakartamigration.scanning;
 
+import adrianmikula.jakartamigration.config.ProductUrls;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.extern.slf4j.Slf4j;
@@ -23,20 +24,20 @@ import java.util.concurrent.ConcurrentHashMap;
  * Scrapes OpenRewrite recipes from GitHub to extract coordinate mappings
  * and package rename patterns for Jakarta EE migration.
  *
- * Caches results to ~/.jakarta-migration/recipe-patterns.json with a 7-day TTL.
+ * Caches results to {@code ~/.jakarta-migration/recipe-patterns.json} with a 7-day TTL.
+ * The recipe URL and cache directory are config-driven via
+ * {@link ProductUrls} (product-urls.properties with env/system-property overrides).
  */
 @Slf4j
 public class RecipePatternExtractor {
 
-    private static final String RECIPE_URL =
-        "https://raw.githubusercontent.com/openrewrite/rewrite-migrate-java/main/src/main/resources/META-INF/rewrite/jakarta-ee-9.yml";
-    private static final Path CACHE_DIR = Path.of(System.getProperty("user.home"), ".jakarta-migration");
-    private static final Path CACHE_FILE = CACHE_DIR.resolve("recipe-patterns.json");
     private static final long CACHE_TTL_DAYS = 7;
     private static final int CONNECT_TIMEOUT_MS = 10_000;
     private static final int READ_TIMEOUT_MS = 30_000;
 
     private final ObjectMapper objectMapper;
+    private final Path cacheDir = ProductUrls.getCacheDir();
+    private final Path cacheFile = cacheDir.resolve("recipe-patterns.json");
     private volatile RecipePatterns cachedPatterns;
 
     // Per-JVM caches for the derived quick-lookup maps so that multiple scanner
@@ -104,9 +105,9 @@ public class RecipePatternExtractor {
     }
 
     private RecipePatterns loadFromCache() {
-        if (!Files.exists(CACHE_FILE)) return null;
+        if (!Files.exists(cacheFile)) return null;
         try {
-            byte[] bytes = Files.readAllBytes(CACHE_FILE);
+            byte[] bytes = Files.readAllBytes(cacheFile);
             return objectMapper.readValue(bytes, RecipePatterns.class);
         } catch (Exception e) {
             log.debug("Failed to read cache file: {}: {}", e.getClass().getSimpleName(), e.getMessage());
@@ -116,17 +117,18 @@ public class RecipePatternExtractor {
 
     private void saveToCache(RecipePatterns patterns) {
         try {
-            Files.createDirectories(CACHE_DIR);
+            Files.createDirectories(cacheDir);
             byte[] bytes = objectMapper.writerWithDefaultPrettyPrinter().writeValueAsBytes(patterns);
-            Files.write(CACHE_FILE, bytes);
+            Files.write(cacheFile, bytes);
         } catch (Exception e) {
             log.debug("Failed to write cache file: {}: {}", e.getClass().getSimpleName(), e.getMessage());
         }
     }
 
     private String fetchRecipeYaml() {
+        String recipeUrl = ProductUrls.getRecipePatternsUrl();
         try {
-            URL url = URI.create(RECIPE_URL).toURL();
+            URL url = URI.create(recipeUrl).toURL();
             HttpURLConnection conn = (HttpURLConnection) url.openConnection();
             conn.setRequestMethod("GET");
             conn.setConnectTimeout(CONNECT_TIMEOUT_MS);
@@ -134,7 +136,7 @@ public class RecipePatternExtractor {
             conn.setRequestProperty("User-Agent", "Jakarta-Migration-MCP/1.0");
 
             if (conn.getResponseCode() != 200) {
-                log.warn("HTTP {} fetching recipe from {}", conn.getResponseCode(), RECIPE_URL);
+                log.warn("HTTP {} fetching recipe from {}", conn.getResponseCode(), recipeUrl);
                 return null;
             }
 

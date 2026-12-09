@@ -5,6 +5,7 @@ import adrianmikula.jakartamigration.coderefactoring.domain.RecipeDefinition.Rec
 import adrianmikula.jakartamigration.coderefactoring.service.RecipeService;
 import adrianmikula.jakartamigration.credits.CreditType;
 import adrianmikula.jakartamigration.credits.CreditsService;
+import adrianmikula.jakartamigration.config.FeatureFlagsProperties;
 import adrianmikula.jakartamigration.intellij.license.CheckLicense;
 import adrianmikula.jakartamigration.analytics.service.UserIdentificationService;
 import adrianmikula.jakartamigration.analytics.service.UsageService;
@@ -691,11 +692,12 @@ public class BasicRefactorComponent {
      * Opens the JetBrains Marketplace to purchase/upgrade.
      */
     private void openMarketplace() {
+        String marketplaceUrl = FeatureFlagsProperties.getMarketplaceUrl();
         try {
-            java.awt.Desktop.getDesktop().browse(new java.net.URI("https://plugins.jetbrains.com/plugin/30093-jakarta-migration"));
+            java.awt.Desktop.getDesktop().browse(new java.net.URI(marketplaceUrl));
         } catch (Exception ex) {
             Messages.showInfoMessage(project,
-                    "Please visit: https://plugins.jetbrains.com/plugin/30093-jakarta-migration",
+                    "Please visit: " + marketplaceUrl,
                     "Upgrade to Premium");
         }
     }
