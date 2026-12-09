@@ -1,5 +1,6 @@
 package adrianmikula.jakartamigration.dependencyanalysis.service;
 
+import adrianmikula.jakartamigration.config.ProductUrls;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.extern.slf4j.Slf4j;
@@ -29,7 +30,6 @@ import java.util.concurrent.atomic.AtomicInteger;
 @Slf4j
 public class ImprovedMavenCentralLookupService {
     
-    private static final String MAVEN_CENTRAL_API = "https://search.maven.org/solrsearch/select";
     private static final ObjectMapper OBJECT_MAPPER = new ObjectMapper();
     
     // HTTP client is instance field to allow mocking in tests
@@ -404,7 +404,7 @@ public class ImprovedMavenCentralLookupService {
     }
 
     private List<JakartaArtifactMatch> performSearchByGroup(String groupId) {
-        return performSearchWithEndpoint(MAVEN_CENTRAL_API, groupId, null);
+        return performSearchWithEndpoint(ProductUrls.getMavenCentralApiUrl(), groupId, null);
     }
 
     /**
@@ -840,7 +840,7 @@ public class ImprovedMavenCentralLookupService {
      * Performs the actual Maven Central search
      */
     private List<JakartaArtifactMatch> performMavenCentralSearch(String groupId, String artifactId) {
-        return performSearchWithEndpoint(MAVEN_CENTRAL_API, groupId, artifactId);
+        return performSearchWithEndpoint(ProductUrls.getMavenCentralApiUrl(), groupId, artifactId);
     }
     
     /**

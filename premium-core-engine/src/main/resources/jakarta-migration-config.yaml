@@ -138,9 +138,9 @@ transitive_dependencies:
 support:
   github: "https://github.com/adrianmikula"
   linkedin: "https://linkedin.com/in/adrianmikula"
-  plugin_page: "https://plugins.jetbrains.com/plugin/30093-jakarta-migration-javax--jakarta-"
-  plugin_updates: "https://plugins.jetbrains.com/plugin/30093-jakarta-migration-javax--jakarta-/versions"
-  marketplace: "https://plugins.jetbrains.com/plugin/30093-jakarta-migration-javax--jakarta-"
+  plugin_page: "https://plugins.jetbrains.com/plugin/30093-jakarta-migration"
+  plugin_updates: "https://plugins.jetbrains.com/plugin/30093-jakarta-migration/versions"
+  marketplace: "https://plugins.jetbrains.com/plugin/30093-jakarta-migration"
   documentation: "https://jakarta-migration.com/docs"
   issues: "https://github.com/adrianmikula/jakarta-migration/issues"
   discussions: "https://github.com/adrianmikula/jakarta-migration/discussions"

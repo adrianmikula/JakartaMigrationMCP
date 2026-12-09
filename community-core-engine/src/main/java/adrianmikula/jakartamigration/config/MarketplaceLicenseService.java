@@ -44,7 +44,6 @@ import java.util.Optional;
 @Slf4j
 public class MarketplaceLicenseService {
 
-    private static final String MARKETPLACE_API_URL = "https://plugins.jetbrains.com/api/license/";
     private static final String PLUGIN_ID = "30093"; // Jakarta Migration plugin ID from marketplace
     private static final Duration TIMEOUT = Duration.ofSeconds(
             getConfigLong("JAKARTA_MARKETPLACE_TIMEOUT_SECONDS", "jakarta.marketplace.timeout.seconds", 10L));
@@ -95,7 +94,7 @@ public class MarketplaceLicenseService {
                 licenseKey);
 
         HttpRequest request = HttpRequest.newBuilder()
-                .uri(URI.create(MARKETPLACE_API_URL + "validate"))
+                .uri(URI.create(ProductUrls.getMarketplaceApiUrl() + "validate"))
                 .header("Content-Type", "application/json")
                 .header("Accept", "application/json")
                 .POST(HttpRequest.BodyPublishers.ofString(requestBody))
@@ -190,7 +189,7 @@ public class MarketplaceLicenseService {
         // Simulate license key validation
         // In production, replace with actual API call:
         // HttpRequest request = HttpRequest.newBuilder()
-        // .uri(URI.create(MARKETPLACE_API_URL + PLUGIN_ID + "/validate"))
+        // .uri(URI.create(ProductUrls.getMarketplaceApiUrl() + PLUGIN_ID + "/validate"))
         // .header("Authorization", "Bearer " + licenseKey)
         // .GET()
         // .build();
