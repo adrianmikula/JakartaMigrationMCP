@@ -3,6 +3,7 @@ package adrianmikula.jakartamigration.intellij.ui;
 import adrianmikula.jakartamigration.intellij.model.DependencyInfo;
 import adrianmikula.jakartamigration.intellij.model.DependencyMigrationStatus;
 import adrianmikula.jakartamigration.intellij.ui.MigrationStrategyComponent.MigrationStrategy;
+import com.intellij.openapi.diagnostic.Logger;
 import com.intellij.openapi.project.Project;
 import com.intellij.ui.components.JBPanel;
 
@@ -18,6 +19,7 @@ import java.util.List;
  * Phase data is loaded from property files via UiTextLoader.
  */
 public class MigrationPhasesComponent {
+    private static final Logger LOG = Logger.getInstance(MigrationPhasesComponent.class);
     private final JPanel panel;
     private final Project project;
     private final MigrationStrategyComponent strategyComponent;
@@ -49,7 +51,7 @@ public class MigrationPhasesComponent {
                     String[] steps = UiTextLoader.getPhaseStepsArray(strategyKey, phaseNum);
                     
                     // DEBUG: Print loaded content to verify expanded text is being used
-                    System.out.println("DEBUG: Phase " + phaseNum + " description loaded: " + description.substring(0, Math.min(100, description.length())) + "...");
+                    LOG.debug("Phase " + phaseNum + " description loaded: " + description.substring(0, Math.min(100, description.length())) + "...");
                     phases[i] = new PhaseDefinition("phase-" + phaseNum, title, description, steps);
                 }
                 definitions.put(strategy, phases);

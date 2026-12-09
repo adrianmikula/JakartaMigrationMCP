@@ -244,7 +244,7 @@ public class MigrationToolWindow implements ToolWindowFactory {
 
             // Check experimental features flag once for all experimental tabs
             boolean experimentalEnabled = adrianmikula.jakartamigration.intellij.config.FeatureFlags.getInstance().isExperimentalFeaturesEnabled();
-            System.out.println("DEBUG: MigrationToolWindow - experimentalEnabled = " + experimentalEnabled);
+            LOG.debug("MigrationToolWindow - experimentalEnabled = " + experimentalEnabled);
 
             // Dependencies Tree tab (experimental hierarchical view)
             if (experimentalEnabled) {
@@ -544,9 +544,9 @@ public class MigrationToolWindow implements ToolWindowFactory {
          * Properly adds or removes experimental tabs at the correct positions.
          */
         public void refreshExperimentalTabs() {
-            System.out.println("DEBUG: MigrationToolWindow.refreshExperimentalTabs() called");
+            LOG.debug("MigrationToolWindow.refreshExperimentalTabs() called");
             boolean experimentalEnabled = adrianmikula.jakartamigration.intellij.config.FeatureFlags.getInstance().isExperimentalFeaturesEnabled();
-            System.out.println("DEBUG: MigrationToolWindow - experimentalEnabled = " + experimentalEnabled);
+            LOG.debug("MigrationToolWindow - experimentalEnabled = " + experimentalEnabled);
 
             // Handle Dependencies (Tree) tab
             int treeTabIndex = findTabIndex("Dependencies (Tree)");
@@ -602,7 +602,7 @@ public class MigrationToolWindow implements ToolWindowFactory {
         }
 
         public void rebuildUI() {
-            System.out.println("DEBUG: rebuildUI() called");
+            LOG.debug("rebuildUI() called");
             LOG.info("MigrationToolWindow: rebuildUI() starting, current isPremium: " + this.isPremium);
             
             ApplicationManager.getApplication().invokeLater(() -> {
@@ -617,7 +617,7 @@ public class MigrationToolWindow implements ToolWindowFactory {
                 }
 
                 LOG.info("MigrationToolWindow: rebuildUI() - calling initializeContent(), isPremium: " + this.isPremium);
-                System.out.println("DEBUG: rebuildUI() - calling initializeContent(), isPremium was: " + isPremium);
+                LOG.debug("rebuildUI() - calling initializeContent(), isPremium was: " + isPremium);
                 initializeContent();
 
                 if (selectedTitle != null) {
@@ -1702,7 +1702,7 @@ public class MigrationToolWindow implements ToolWindowFactory {
          * Refresh premium tabs when trial is activated or license status changes
          */
         public void refreshPremiumTabs() {
-            System.out.println("DEBUG: refreshPremiumTabs() called");
+            LOG.debug("refreshPremiumTabs() called");
             ApplicationManager.getApplication().invokeLater(() -> {
                 // Rebuild entire UI to reflect premium status changes
                 rebuildUI();
@@ -1714,7 +1714,7 @@ public class MigrationToolWindow implements ToolWindowFactory {
          * Note: Simplified version doesn't need manual refresh
          */
         public void testPlatformsTabRefresh() {
-            System.out.println("DEBUG: testPlatformsTabRefresh() called - simplified component handles refresh internally");
+            LOG.debug("testPlatformsTabRefresh() called - simplified component handles refresh internally");
             // SimplePlatformsTabComponent handles state internally
         }
         
