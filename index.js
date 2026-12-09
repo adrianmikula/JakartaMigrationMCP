@@ -37,7 +37,7 @@ if (!GITHUB_REPO && PACKAGE_JSON && PACKAGE_JSON.repository && PACKAGE_JSON.repo
     GITHUB_REPO = repoMatch[1];
   }
 }
-GITHUB_REPO = GITHUB_REPO || 'your-org/JakartaMigrationMCP';
+GITHUB_REPO = GITHUB_REPO || 'adrianmikula/JakartaMigrationMCP';
 
 // Warn if using placeholder repository
 if (GITHUB_REPO.includes('your-org') || GITHUB_REPO.includes('your-repo')) {

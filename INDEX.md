@@ -19,9 +19,7 @@ Quick reference guide for navigating the codebase, key commands, modules, and se
 - `/docs/` - Documentation (architecture, requirements, standards)
 - `/spec/` - API specifications and contracts
 - `/scripts/` - Build and setup scripts
-- `/examples/` - Example projects for testing
 - `/config/` - Configuration files
-- `/AgentRules/` - Agent rule templates
 
 ## Development Commands
 
@@ -31,15 +29,22 @@ Use `mise run <task>` or `mr <task>`:
 
 | Task | Command | Description |
 |------|---------|-------------|
-| **compile** | `mise run compile` | Quick compilation check |
-| **compile-check** | `mise run compile-check` | Compile check without tests |
-| **build** | `mise run build` | Build all modules (no tests) |
-| **build-all** | `mise run build-all` | Build all modules with tests |
-| **test** | `mise run test` | Run all tests |
-| **test-fast** | `mise run test-fast` | Run fast tests only |
-| **test-slow** | `mise run slow-test` | Run slow integration tests |
-| **test-core** | `mise run core-test` | Run core functionality tests |
+| **start-services** | `mise run start-services` | Start Docker services (PostgreSQL, Redis) |
+| **stop-services** | `mise run stop-services` | Stop Docker services |
+| **build** | `mise run build` | Compile all modules (no tests) |
 | **clean** | `mise run clean` | Clean build artifacts |
+| **test** | `mise run test` | Run all module tests |
+| **fast-test** | `mise run fast-test` | Run fast tests only (excludes @Tag("slow")) |
+| **coverage** | `mise run coverage` | Generate JaCoCo coverage report |
+| **assembly** | `mise run assembly` | Build community MCP server JAR |
+| **build-plugin-zip** | `mise run build-plugin-zip` | Build IntelliJ plugin ZIP |
+| **verify-plugin** | `mise run verify-plugin` | Verify plugin against IntelliJ versions |
+| **run** | `mise run run` | Run the community MCP server |
+| **run-ide** | `mise run run-ide` | Run IntelliJ IDE with plugin (dev mode) |
+| **run-ide-demo** | `mise run run-ide-demo` | Run IntelliJ IDE with plugin (demo mode) |
+| **docker-logs** | `mise run docker-logs` | Follow Docker service logs |
+| **docker-ps** | `mise run docker-ps` | Check Docker service status |
+| **health** | `mise run health` | Check MCP server health endpoint |
 
 ### Gradle Tasks
 
@@ -147,7 +152,7 @@ Blacklisted Linux commands:
 - [README.md](../README.md) - Project overview and introduction
 - [docs/SETUP.md](SETUP.md) - Development environment setup
 - [docs/RELEASING.md](RELEASING.md) - Release process
-- [docs/common_issues.md](common_issues.md) - Common issues and solutions
+- [docs/troubleshooting/COMMON_ISSUES.md](troubleshooting/COMMON_ISSUES.md) - Common issues and solutions
 
 ### Specifications
 - [spec/](spec/) - API specifications and contracts
@@ -156,7 +161,7 @@ Blacklisted Linux commands:
 
 ### AI Agents
 - [AGENTS.md](../AGENTS.md) - AI Agent rules and guidelines
-- [docs/FAST_TEST_LOOP.md](FAST_TEST_LOOP.md) - Fast test loop documentation
+- [docs/ai/fast-test-loop.md](ai/fast-test-loop.md) - Fast test loop documentation
 - [docs/patterns/simplicity_and_consistency.md](patterns/simplicity_and_consistency.md) - Code simplicity guidelines
 
 ## Testing
@@ -187,17 +192,18 @@ Community modules must never reference premium modules (strict open-core licensi
 # 1. Start services
 mise run start-services
 
-# 2. Quick compile check
-mise run compile-check
+# 2. Compile all modules
+mise run build
 
 # 3. Run fast tests
-mise run test-fast
+mise run fast-test
 
-# 4. Run slow tests (if needed)
-mise run test-slow
+# 4. Run all tests (includes slow tests)
+mise run test
 
-# 5. Full build
-mise run build-all
+# 5. Build release artifacts
+mise run assembly
+mise run build-plugin-zip
 ```
 
 ### Module-Specific Commands

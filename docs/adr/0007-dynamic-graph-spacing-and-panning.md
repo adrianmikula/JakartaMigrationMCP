@@ -1,4 +1,4 @@
-# Dynamic Node Spacing and Standard Panning for Dependency Graph
+# ADR 0007: Dynamic Node Spacing and Standard Panning for Dependency Graph
 
 ## Status
 

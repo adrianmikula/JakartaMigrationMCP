@@ -1,4 +1,4 @@
-# ADR 0067: Force-Directed Graph Rollback Decision
+# ADR 0009: Force-Directed Graph Rollback Decision
 
 ## Status
 Accepted
@@ -22,7 +22,7 @@ The force-directed dependency graph layout in the IntelliJ plugin underwent two 
    
    **Result**: Still did not work correctly - the graph layout remained broken.
 
-The original working version (commit b3186b0c, ADR-0065) used:
+The original working version (commit b3186b0c, ADR-0007) used:
 - Inverse square root scaling: `scaleFactor = sqrt(OPTIMAL_NODE_COUNT / nodeCount)` where OPTIMAL_NODE_COUNT = 50
 - BASE_REPULSION_STRENGTH = 2500
 - BASE_NODE_WIDTH = 120
@@ -34,7 +34,7 @@ The original working version (commit b3186b0c, ADR-0065) used:
 The original had a known limitation: spacing could be too large on some screen sizes, but the layout algorithm worked correctly.
 
 ## Decision
-After two failed attempts to improve spacing, we decided to completely revert to the original working version (commit b3186b0cc52ca4b51420ef948d5a35614ff066b3) documented in ADR-0065.
+After two failed attempts to improve spacing, we decided to completely revert to the original working version (commit b3186b0cc52ca4b51420ef948d5a35614ff066b3) documented in ADR-0007.
 
 **Rationale:**
 - The original version was working correctly and produced valid graph layouts
@@ -51,8 +51,8 @@ After two failed attempts to improve spacing, we decided to completely revert to
    - Restored original constants (2500, 120, 40, 80)
    - Removed area-based scaling, tuned constants, and hybrid approach documentation
 
-2. **Updated ADR-0066** to document the rollback
-   - Changed status to "Rejected - Rolled Back to Original (ADR-0065)"
+2. **Updated ADR-0008** to document the rollback
+   - Changed status to "Rejected - Rolled Back to Original (ADR-0007)"
    - Documented both failed attempts
    - Explained rationale for rollback
 
@@ -74,7 +74,7 @@ After two failed attempts to improve spacing, we decided to completely revert to
 - Follows KISS principle
 
 ### Negative
-- Spacing may still be too large on some screen sizes (known limitation from ADR-0065)
+- Spacing may still be too large on some screen sizes (known limitation from ADR-0007)
 - Lost opportunity to improve spacing with area-based scaling
 
 ### Neutral
@@ -92,12 +92,12 @@ After two failed attempts to improve spacing, we decided to completely revert to
 
 4. **Test thoroughly before committing**: The hybrid approach should have been tested more thoroughly before being committed, especially since the first attempt had already failed.
 
-5. **Document failures clearly**: ADR-0066 now documents both failed attempts to prevent future developers from repeating the same mistakes.
+5. **Document failures clearly**: ADR-0008 now documents both failed attempts to prevent future developers from repeating the same mistakes.
 
 ## Future Considerations
 
 If spacing issues need to be addressed in the future:
-1. Start with the working version (ADR-0065) as the baseline
+1. Start with the working version (ADR-0007) as the baseline
 2. Make one small change at a time (e.g., only adjust constants, only change scaling formula)
 3. Test thoroughly after each change
 4. Use A/B testing or feature flags to compare layouts
@@ -105,7 +105,7 @@ If spacing issues need to be addressed in the future:
 6. Keep changes simple and reversible
 
 ## References
-- ADR-0065: Dynamic Graph Spacing and Standard Panning (original working approach)
-- ADR-0066: Force-Directed Graph Calibration - Rollback to Original (documents failed attempts)
+- ADR-0007: Dynamic Graph Spacing and Standard Panning (original working approach)
+- ADR-0008: Force-Directed Graph Calibration - Rollback to Original (documents failed attempts)
 - Commit b3186b0cc52ca4b51420ef948d5a35614ff066b3: Working version (reverted to this)
 - Commit 5aa8744343f23726e6e58bc4f21ded744f5a9069: First failed attempt (industry-standard techniques)

@@ -133,7 +133,7 @@ tasks.register("generateMcpToolsJson") {
 
 Check that each tool's `inputSchema` matches the actual implementation:
 
-1. Review `premium-mcp-server/src/main/kotlin/.../tools/` for new/changed tools
+1. Review `premium-mcp-server/src/main/java/adrianmikula/jakartamigration/mcp/` for new/changed tools
 2. Verify parameter names and types match between schema and code
 3. Update descriptions if functionality changed
 4. Add new tools to the JSON generation task

@@ -100,7 +100,7 @@ After completing a task list, do the following:
 ### Architectural patterns
 - New features should follow existing architectural patterns rather than creating new patterns, where possible.
 
-Full architectural rules are documented in AgentRules\ARCHITECTURE.md
+Architectural decisions are recorded as ADRs under `docs/adr/`; see `docs/decisions/README.md` for the decision log and `docs/community/architecture/` for architecture notes.
 
 
 
@@ -113,7 +113,7 @@ Full architectural rules are documented in AgentRules\ARCHITECTURE.md
 - Use 2026 industry best-practices for high-quality software development.  OOP, SOLID, etc.
 - Avoid hard coding string constants in code which should be loaded from configuration (YAML, JSON, properties, or env vars).
 
-Full coding standards are documented in AgentRules\CODING.md
+Coding standards and patterns are documented under `docs/patterns/` (see `docs/patterns/simplicity_and_consistency.md`).
 
 
 ### Simplicity and Consistency
@@ -135,7 +135,7 @@ Full simplicity guidelines are documented in docs/patterns/simplicity_and_consis
 - Add a small number of integration and performance tests
 - Projects should configure a subset of unit tests as 'fast tests' for fast agentic AI feeback.
 
-Full testing standards are documented in AgentRules\TESTING.md and docs/FAST_TEST_LOOP.md
+Full testing standards are documented in `docs/ai/fast-test-loop.md` and `docs/patterns/test-organization.md`
 
 
 ### Performance
@@ -194,7 +194,7 @@ Use these commands for the fastest feedback loop:
 | Direct Gradle (all modules) | `./gradlew :community-core-engine:fastTest :premium-core-engine:fastTest :premium-experiment-engine:fastTest :community-mcp-server:fastTest :premium-mcp-server:fastTest --configure-on-demand` | ~2.0s (cold) / ~1.9s (warm) |
 
 See `COMMANDS.md` for full command catalogue.
-Full efficiency tweaks are documented in AgentRules/EFFICIENCY.md and docs/ai/fast-test-loop.md
+Full efficiency tweaks are documented in `docs/ai/fast-test-loop.md` and `COMMANDS.md`
 
 
 
@@ -218,7 +218,7 @@ Where they apply:
 
 - **Orchestrated multi-issue work**: follow agent-orchestrator — one subagent per GitHub issue, isolated worktree, PR for every change, never merge without human approval. Commands in `COMMANDS.md` are the approved fast-path list for subagents.
 - **Migration-critical logic** (javax→jakarta analysis, dependency compatibility, recipe application): run upstream-reference design mode before finalizing — align semantics with proven implementations (e.g., OpenRewrite recipes, Eclipse Transformer) rather than inventing them. Record the upstream consulted in the PR description.
-- **Agentic velocity**: this file, `COMMANDS.md`, `docs/troubleshooting/COMMON_ISSUES.md`, and the MCP configs already implement optimise-agentic-coding Layers 3–5. If iterating feels slow, re-run that skill's audit (Layer 4 gaps: `docs/decisions/`, `docs/standards/`, spec files under `docs/spec/`).
+- **Agentic velocity**: this file, `COMMANDS.md`, `docs/troubleshooting/COMMON_ISSUES.md`, and the MCP configs already implement optimise-agentic-coding Layers 3–5. If iterating feels slow, re-run that skill's audit (Layer 4 gaps: `docs/decisions/`, spec files under `docs/spec/`).
 - **Cross-project conventions** (naming, git/commit workflow, CI/CD shape, error routing): apply code-conventions-aligner in reference mode — its built-in convention catalog is the source of truth. Do not create `.conventions/` state in this repo unless explicitly asked.
 - **IntelliJ plugin surfaces** (the `*-intellij` modules, plugin.xml, marketplace packaging, IDE-version CI): apply build-intellij-plugin — verify changes against the built artifact's `plugin.xml`, not just sources; respect the open-core licensing split (community vs premium modules).
 
