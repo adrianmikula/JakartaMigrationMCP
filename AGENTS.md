@@ -196,3 +196,21 @@ Use these commands for the fastest feedback loop:
 See `COMMANDS.md` for full command catalogue.
 Full efficiency tweaks are documented in AgentRules/EFFICIENCY.md and docs/ai/fast-test-loop.md
 
+
+
+## Referenced Skills (AgentSkills)
+
+This repo builds on skills published in [adrianmikula/AgentSkills](https://github.com/adrianmikula/AgentSkills). Where they apply:
+
+| Skill | Source | When to apply here |
+|-------|--------|--------------------|
+| agent-orchestrator | [agent-orchestrator/Skill.md](https://github.com/adrianmikula/AgentSkills/blob/main/agent-orchestrator/Skill.md) | Multi-issue work coordinated through GitHub issues → branches/worktrees → PRs with human review gates. Async background subagents, task deduplication, resource limits, PR health/review polling. Default to local agents; never approve destructive git/system commands. |
+| upstream-reference | [upstream-reference/Skill.md](https://github.com/adrianmikula/AgentSkills/blob/main/upstream-reference/Skill.md) | Before designing or auditing critical flows — migration analysis pipelines, state machines, dependency resolution, retries/idempotency, webhook/sync semantics. Find mature upstream implementations, mirror their documented invariants, derive test scenarios. Verify mode audits existing code/tests against an upstream contract. Vendor docs outrank wrappers; prefer service > vendored > pattern adoption. |
+| optimise-agentic-coding | [optimise-agentic-coding/Skill.md](https://github.com/adrianmikula/AgentSkills/blob/main/optimise-agentic-coding/Skill.md) | The 5-layer optimization this repo's agent setup is based on (COMMANDS.md, COMMON_ISSUES.md, MCP configs, signal-vs-confidence CI). For Java/Gradle projects: watch multi-module configure-on-demand overhead. Stack resource: `resources/stack-java.md`. |
+
+### Guidance
+
+- **Orchestrated multi-issue work**: follow agent-orchestrator — one subagent per GitHub issue, isolated worktree, PR for every change, never merge without human approval. Commands in `COMMANDS.md` are the approved fast-path list for subagents.
+- **Migration-critical logic** (javax→jakarta analysis, dependency compatibility, recipe application): run upstream-reference design mode before finalizing — align semantics with proven implementations (e.g., OpenRewrite recipes, Eclipse Transformer) rather than inventing them. Record the upstream consulted in the PR description.
+- **Agentic velocity**: this file, `COMMANDS.md`, `docs/troubleshooting/COMMON_ISSUES.md`, and the MCP configs already implement optimise-agentic-coding Layers 3–5. If iterating feels slow, re-run that skill's audit (Layer 4 gaps: `docs/decisions/`, `docs/standards/`, spec files under `docs/spec/`).
+
