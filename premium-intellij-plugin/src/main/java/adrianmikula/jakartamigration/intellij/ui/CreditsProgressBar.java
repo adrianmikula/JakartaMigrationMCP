@@ -2,6 +2,7 @@ package adrianmikula.jakartamigration.intellij.ui;
 
 import adrianmikula.jakartamigration.credits.CreditType;
 import adrianmikula.jakartamigration.credits.CreditsService;
+import adrianmikula.jakartamigration.config.FeatureFlagsProperties;
 import adrianmikula.jakartamigration.intellij.license.CheckLicense;
 import adrianmikula.jakartamigration.analytics.service.UserIdentificationService;
 import adrianmikula.jakartamigration.analytics.service.UsageService;
@@ -27,9 +28,6 @@ import java.util.Map;
  */
 public class CreditsProgressBar extends JBPanel<CreditsProgressBar> {
     private static final Logger LOG = Logger.getInstance(CreditsProgressBar.class);
-
-    // Marketplace URL for upgrades
-    private static final String MARKETPLACE_URL = "https://plugins.jetbrains.com/plugin/30093-jakarta-migration";
 
     // Warning threshold (show orange when below this percentage)
     private static final double WARNING_THRESHOLD = 0.20;
@@ -293,13 +291,14 @@ public class CreditsProgressBar extends JBPanel<CreditsProgressBar> {
      * Opens the JetBrains Marketplace to upgrade.
      */
     private void openMarketplace() {
+        String marketplaceUrl = FeatureFlagsProperties.getMarketplaceUrl();
         try {
-            Desktop.getDesktop().browse(new URI(MARKETPLACE_URL));
+            Desktop.getDesktop().browse(new URI(marketplaceUrl));
         } catch (Exception ex) {
             LOG.warn("Failed to open marketplace URL", ex);
             com.intellij.openapi.ui.Messages.showInfoMessage(
                 project,
-                "Please visit: " + MARKETPLACE_URL,
+                "Please visit: " + marketplaceUrl,
                 "Upgrade to Premium"
             );
         }

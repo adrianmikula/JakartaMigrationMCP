@@ -63,6 +63,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.stream.Collectors;
 
 import adrianmikula.jakartamigration.config.FeatureFlagsProperties;
+import adrianmikula.jakartamigration.config.ProductUrls;
 import adrianmikula.jakartamigration.config.FeatureFlagsService;
 import adrianmikula.jakartamigration.config.LicenseService;
 import adrianmikula.jakartamigration.scanning.orchestration.PremiumScanOrchestrator;
@@ -488,7 +489,7 @@ public class MigrationToolWindow implements ToolWindowFactory {
                 return;
             }
 
-            String sponsorUrl = "https://github.com/sponsors/adrianmikula";
+            String sponsorUrl = ProductUrls.getSponsorUrl();
             trialNotificationComponent = NewFeatureNotification.createTrialUnavailableNotification(
                 () -> handleSponsorClick(sponsorUrl)
             );
@@ -830,12 +831,13 @@ public class MigrationToolWindow implements ToolWindowFactory {
          * Open JetBrains Marketplace to purchase/upgrade.
          */
         private void openMarketplace() {
+            String marketplaceUrl = FeatureFlagsProperties.getMarketplaceUrl();
             try {
-                Desktop.getDesktop().browse(new URI("https://plugins.jetbrains.com/plugin/30093-jakarta-migration"));
+                Desktop.getDesktop().browse(new URI(marketplaceUrl));
             } catch (Exception ex) {
                 LOG.warn("Failed to open marketplace URL", ex);
                 Messages.showInfoMessage(
-                        "Please visit: https://plugins.jetbrains.com/plugin/30093-jakarta-migration",
+                        "Please visit: " + marketplaceUrl,
                         "Upgrade to Premium");
             }
         }

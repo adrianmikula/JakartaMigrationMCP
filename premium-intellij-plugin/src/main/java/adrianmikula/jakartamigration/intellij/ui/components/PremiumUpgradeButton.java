@@ -1,6 +1,7 @@
 package adrianmikula.jakartamigration.intellij.ui.components;
 
 import adrianmikula.jakartamigration.analytics.service.UsageService;
+import adrianmikula.jakartamigration.config.FeatureFlagsProperties;
 import adrianmikula.jakartamigration.analytics.service.UserIdentificationService;
 import adrianmikula.jakartamigration.intellij.util.NotificationHelper;
 import com.intellij.openapi.diagnostic.Logger;
@@ -28,7 +29,6 @@ public class PremiumUpgradeButton {
     // Standard text and URLs
     private static final String UPGRADE_BUTTON_TEXT = "⬆ Upgrade to Premium";
     private static final String UPGRADE_TOOLTIP = "Get Premium features: Auto-fixes, one-click refactoring, binary fixes";
-    private static final String MARKETPLACE_URL = "https://plugins.jetbrains.com/plugin/30093-jakarta-migration";
     private static final String PREMIUM_BADGE_TEXT = "⭐ Premium Active";
     private static final String PREMIUM_BADGE_TOOLTIP = "Premium license active";
 
@@ -85,7 +85,7 @@ public class PremiumUpgradeButton {
             
             // Open marketplace
             try {
-                java.awt.Desktop.getDesktop().browse(new java.net.URI(MARKETPLACE_URL));
+                java.awt.Desktop.getDesktop().browse(new java.net.URI(getMarketplaceUrl()));
             } catch (Exception ex) {
                 NotificationHelper.showError(project, "Error", "Could not open upgrade URL");
             }
@@ -188,7 +188,7 @@ public class PremiumUpgradeButton {
      * @return the marketplace URL
      */
     public static String getMarketplaceUrl() {
-        return MARKETPLACE_URL;
+        return FeatureFlagsProperties.getMarketplaceUrl();
     }
     
     /**

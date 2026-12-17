@@ -4,6 +4,7 @@ import adrianmikula.jakartamigration.coderefactoring.domain.RecipeExecutionHisto
 import adrianmikula.jakartamigration.coderefactoring.service.RecipeService;
 import adrianmikula.jakartamigration.credits.CreditType;
 import adrianmikula.jakartamigration.credits.CreditsService;
+import adrianmikula.jakartamigration.config.FeatureFlagsProperties;
 import adrianmikula.jakartamigration.intellij.license.CheckLicense;
 import adrianmikula.jakartamigration.analytics.service.UserIdentificationService;
 import adrianmikula.jakartamigration.analytics.service.UsageService;
@@ -316,13 +317,14 @@ public class HistoryTabComponent {
      * Opens the JetBrains Marketplace for upgrade.
      */
     private void openMarketplace() {
+        String marketplaceUrl = FeatureFlagsProperties.getMarketplaceUrl();
         try {
-            Desktop.getDesktop().browse(new URI("https://plugins.jetbrains.com/plugin/30093-jakarta-migration"));
+            Desktop.getDesktop().browse(new URI(marketplaceUrl));
         } catch (Exception ex) {
             LOG.warn("Failed to open marketplace URL", ex);
             Messages.showInfoMessage(
                 project,
-                "Please visit: https://plugins.jetbrains.com/plugin/30093-jakarta-migration",
+                "Please visit: " + marketplaceUrl,
                 "Upgrade to Premium"
             );
         }
