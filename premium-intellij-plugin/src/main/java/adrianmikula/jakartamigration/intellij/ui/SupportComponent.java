@@ -1,6 +1,8 @@
 package adrianmikula.jakartamigration.intellij.ui;
 
 import adrianmikula.jakartamigration.analytics.service.UserIdentificationService;
+import adrianmikula.jakartamigration.config.FeatureFlagsProperties;
+import adrianmikula.jakartamigration.config.ProductUrls;
 import adrianmikula.jakartamigration.intellij.ui.UIColors;
 import adrianmikula.jakartamigration.intellij.util.NotificationHelper;
 import com.intellij.openapi.diagnostic.Logger;
@@ -75,7 +77,7 @@ public class SupportComponent {
         } catch (IOException e) {
             LOG.error("Failed to load support URLs: " + e.getMessage());
             // Fallback to default values
-            supportUrls.setProperty("plugin.page.url", "https://plugins.jetbrains.com/plugin/30093-jakarta-migration");
+            supportUrls.setProperty("plugin.page.url", FeatureFlagsProperties.getMarketplaceUrl());
             supportUrls.setProperty("plugin.page.title", "IntelliJ Plugin Page");
             supportUrls.setProperty("plugin.page.description", "Download plugin and view documentation");
         }
@@ -139,7 +141,7 @@ public class SupportComponent {
         JPanel pluginPanel = createLinkPanel(
             supportUrls.getProperty("plugin.page.title", "IntelliJ Plugin Page"),
             supportUrls.getProperty("plugin.page.description", "Download plugin and view documentation"),
-            supportUrls.getProperty("plugin.page.url", "https://plugins.jetbrains.com/plugin/30093-jakarta-migration")
+            supportUrls.getProperty("plugin.page.url", FeatureFlagsProperties.getMarketplaceUrl())
         );
         
         // LinkedIn Profile link
@@ -161,7 +163,7 @@ public class SupportComponent {
         JPanel sponsorPanel = createLinkPanel(
             supportUrls.getProperty("sponsor.project.title", "Sponsor on GitHub"),
             supportUrls.getProperty("sponsor.project.description", "Support development via GitHub Sponsors"),
-            supportUrls.getProperty("sponsor.project.url", "https://github.com/sponsors/adrianmikula")
+            supportUrls.getProperty("sponsor.project.url", ProductUrls.getSponsorUrl())
         );
 
         // Related product link
@@ -193,11 +195,11 @@ public class SupportComponent {
         // Initialize checkbox state based on current feature flag
         boolean currentState = adrianmikula.jakartamigration.intellij.config.FeatureFlags.getInstance().isExperimentalFeaturesEnabled();
         experimentalFeaturesCheckbox.setSelected(currentState);
-        System.out.println("DEBUG: Experimental features checkbox initialized to: " + currentState);
+        LOG.debug("Experimental features checkbox initialized to: " + currentState);
         
         experimentalFeaturesCheckbox.addActionListener(e -> {
             boolean enabled = experimentalFeaturesCheckbox.isSelected();
-            System.out.println("DEBUG: Experimental features checkbox changed to: " + enabled);
+            LOG.debug("Experimental features checkbox changed to: " + enabled);
             // Update the feature flag
             adrianmikula.jakartamigration.intellij.config.FeatureFlags.getInstance().setExperimentalFeaturesEnabled(enabled);
             // Refresh the UI to show/hide experimental tabs
@@ -207,7 +209,7 @@ public class SupportComponent {
             // Additionally, refresh experimental tabs specifically
             if (onExperimentalFeaturesChanged != null) {
                 onExperimentalFeaturesChanged.run();
-                System.out.println("DEBUG: Experimental tabs refreshed after checkbox change");
+                LOG.debug("Experimental tabs refreshed after checkbox change");
             }
         });
         experimentalPanel.add(experimentalFeaturesCheckbox);
@@ -220,11 +222,11 @@ public class SupportComponent {
         // Initialize checkbox state based on user preference (default to enabled)
         boolean usageMetricsEnabled = !userIdentificationService.isUsageMetricsOptedOut();
         usageMetricsCheckbox.setSelected(usageMetricsEnabled);
-        System.out.println("DEBUG: Usage metrics checkbox initialized to: " + usageMetricsEnabled);
+        LOG.debug("Usage metrics checkbox initialized to: " + usageMetricsEnabled);
         
         usageMetricsCheckbox.addActionListener(e -> {
             boolean enabled = usageMetricsCheckbox.isSelected();
-            System.out.println("DEBUG: Usage metrics checkbox changed to: " + enabled);
+            LOG.debug("Usage metrics checkbox changed to: " + enabled);
             // Update the user preference
             userIdentificationService.setUsageMetricsEnabled(enabled);
         });
@@ -238,11 +240,11 @@ public class SupportComponent {
         // Initialize checkbox state based on user preference (default to enabled)
         boolean errorReportingEnabled = !userIdentificationService.isErrorReportingOptedOut();
         errorReportingCheckbox.setSelected(errorReportingEnabled);
-        System.out.println("DEBUG: Error reporting checkbox initialized to: " + errorReportingEnabled);
+        LOG.debug("Error reporting checkbox initialized to: " + errorReportingEnabled);
         
         errorReportingCheckbox.addActionListener(e -> {
             boolean enabled = errorReportingCheckbox.isSelected();
-            System.out.println("DEBUG: Error reporting checkbox changed to: " + enabled);
+            LOG.debug("Error reporting checkbox changed to: " + enabled);
             // Update the user preference
             userIdentificationService.setErrorReportingEnabled(enabled);
         });

@@ -672,7 +672,7 @@ public class DependenciesTableComponent extends AbstractDependencyUIComponent {
                             if (depGroupId.equals(artifactGroup) && depArtifactId.equals(artifactName)) {
                                 isAppServer = true;
                                 matchingPlatform = platform;
-                                System.out.println("[DEBUG] Matched app server artifact: " + commonArtifact);
+                                LOGGER.fine("Matched app server artifact: " + commonArtifact);
                                 break;
                             }
                         }
@@ -697,7 +697,7 @@ public class DependenciesTableComponent extends AbstractDependencyUIComponent {
                         dep.setJakartaCompatibilityStatus("Upgrade to " + minJakartaVersion + "+");
                         dep.setMigrationStatus(DependencyMigrationStatus.NEEDS_UPGRADE);
                         appServerDeps.add(dep);
-                        System.out.println("[DEBUG] App server using javax: " + dep.getGroupId() + ":" + 
+                        LOGGER.fine("App server using javax: " + dep.getGroupId() + ":" + 
                             dep.getArtifactId() + " v" + currentVersion + " -> recommend " + minJakartaVersion + "+");
                     } else {
                         // Already Jakarta-compatible
@@ -719,7 +719,7 @@ public class DependenciesTableComponent extends AbstractDependencyUIComponent {
                     case JAVAX:
                         // Uses javax namespace, must migrate
                         javaxDependencies.add(dep);
-                        System.out.println("[DEBUG] Jakarta required: " + dep.getGroupId() + ":" + dep.getArtifactId());
+                        LOGGER.fine("Jakarta required: " + dep.getGroupId() + ":" + dep.getArtifactId());
                         break;
 
                     case MIXED:
@@ -733,14 +733,14 @@ public class DependenciesTableComponent extends AbstractDependencyUIComponent {
                     default:
                         // Not in any list - query Maven Central as fallback
                         javaxDependencies.add(dep);
-                        System.out.println("[DEBUG] Unknown (Maven lookup fallback): " + dep.getGroupId() + ":" + dep.getArtifactId());
+                        LOGGER.fine("Unknown (Maven lookup fallback): " + dep.getGroupId() + ":" + dep.getArtifactId());
                         break;
                 }
             }
         }
         
-        System.out.println("[DEBUG] App server deps to upgrade: " + appServerDeps.size());
-        System.out.println("[DEBUG] Maven Central javax deps: " + javaxDependencies.size());
+        LOGGER.fine("App server deps to upgrade: " + appServerDeps.size());
+        LOGGER.fine("Maven Central javax deps: " + javaxDependencies.size());
         
         // Refresh UI to show app server upgrades immediately
         if (!appServerDeps.isEmpty()) {
@@ -855,7 +855,7 @@ public class DependenciesTableComponent extends AbstractDependencyUIComponent {
                 javaxDep.setJakartaCompatibilityStatus("Jakarta equivalent already identified");
                 javaxDep.setMigrationStatus(DependencyMigrationStatus.NEEDS_UPGRADE);
             }
-            System.out.println("[DEBUG] No Jakarta equivalent found for: " + javaxDep.getGroupId() + ":" + javaxDep.getArtifactId());
+            LOGGER.fine("No Jakarta equivalent found for: " + javaxDep.getGroupId() + ":" + javaxDep.getArtifactId());
             return;
         }
 
@@ -875,7 +875,7 @@ public class DependenciesTableComponent extends AbstractDependencyUIComponent {
                 javaxDep.setJakartaCompatibilityStatus("Jakarta equivalent already identified");
                 javaxDep.setMigrationStatus(DependencyMigrationStatus.NEEDS_UPGRADE);
             }
-            System.out.println("[DEBUG] No valid Jakarta match for: " + javaxDep.getGroupId() + ":" + javaxDep.getArtifactId());
+            LOGGER.fine("No valid Jakarta match for: " + javaxDep.getGroupId() + ":" + javaxDep.getArtifactId());
             return;
         }
 

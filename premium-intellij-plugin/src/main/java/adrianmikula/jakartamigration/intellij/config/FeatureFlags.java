@@ -40,11 +40,11 @@ public class FeatureFlags {
     private FeatureFlags() {
         flags = new HashMap<>();
         featureConfigs = new HashMap<>();
-        System.out.println("DEBUG: FeatureFlags constructor called");
+        LOG.debug("FeatureFlags constructor called");
         loadDefaults();
-        System.out.println("DEBUG: About to call loadFromConfig");
+        LOG.debug("About to call loadFromConfig");
         loadFromConfig();
-        System.out.println("DEBUG: FeatureFlags initialization complete");
+        LOG.debug("FeatureFlags initialization complete");
     }
     
     public static synchronized FeatureFlags getInstance() {
@@ -106,10 +106,10 @@ public class FeatureFlags {
     }
     
     private void loadFromConfig() {
-        System.err.println("DEBUG: loadFromConfig called");
+        LOG.debug("loadFromConfig called");
         
         // First try to load from gradle.properties
-        System.err.println("DEBUG: About to call loadFromGradleProperties");
+        LOG.debug("About to call loadFromGradleProperties");
         loadFromGradleProperties();
         
         // Then try to load from feature-flags.yaml
@@ -123,13 +123,13 @@ public class FeatureFlags {
                 try {
                     inputStream = new FileInputStream(configFile);
                 } catch (FileNotFoundException e) {
-                    System.out.println("DEBUG: feature-flags.yaml found in resources");
+                    LOG.debug("feature-flags.yaml found in resources");
                 }
             } else {
-                System.out.println("DEBUG: feature-flags.yaml not found, skipping");
+                LOG.debug("feature-flags.yaml not found, skipping");
             }
         } else {
-            System.out.println("DEBUG: feature-flags.yaml found in resources");
+            LOG.debug("feature-flags.yaml found in resources");
         }
         
         if (inputStream != null) {
@@ -150,7 +150,7 @@ public class FeatureFlags {
                     }
                 }
             } catch (Exception e) {
-                System.out.println("DEBUG: Error loading feature-flags.yaml: " + e.getMessage());
+                LOG.warn("Error loading feature-flags.yaml", e);
             } finally {
                 try {
                     inputStream.close();
@@ -160,7 +160,7 @@ public class FeatureFlags {
             }
         }
         
-        System.err.println("DEBUG: loadFromConfig complete");
+        LOG.debug("loadFromConfig complete");
     }
     
     private void loadFromGradleProperties() {
@@ -176,8 +176,8 @@ public class FeatureFlags {
             
             for (String path : possiblePaths) {
                 File gradlePropsFile = new File(path);
-                System.out.println("DEBUG: Looking for gradle.properties at: " + gradlePropsFile.getAbsolutePath());
-                System.out.println("DEBUG: gradle.properties exists: " + gradlePropsFile.exists());
+                LOG.debug("Looking for gradle.properties at: " + gradlePropsFile.getAbsolutePath());
+                LOG.debug("gradle.properties exists: " + gradlePropsFile.exists());
                 
                 if (gradlePropsFile.exists()) {
                     Properties props = new Properties();
@@ -186,20 +186,20 @@ public class FeatureFlags {
                         
                         // Check for experimental features flag
                         String experimentalFlag = props.getProperty("jakarta.migration.experimental_features");
-                        System.out.println("DEBUG: Found experimental flag in gradle.properties: " + experimentalFlag);
+                        LOG.debug("Found experimental flag in gradle.properties: " + experimentalFlag);
                         if (experimentalFlag != null) {
                             boolean enabled = "true".equalsIgnoreCase(experimentalFlag.trim());
                             flags.put("experimental_features", enabled);
-                            System.out.println("DEBUG: Set experimental_features flag to: " + enabled);
+                            LOG.debug("Set experimental_features flag to: " + enabled);
                             return; // Found it, no need to check other paths
                         }
                     }
                 }
             }
             
-            System.out.println("DEBUG: No gradle.properties found with experimental flag");
+            LOG.debug("No gradle.properties found with experimental flag");
         } catch (Exception e) {
-            System.out.println("DEBUG: Error loading gradle.properties: " + e.getMessage());
+            LOG.warn("Error loading gradle.properties", e);
             // Use defaults if gradle.properties loading fails
         }
     }
@@ -223,7 +223,7 @@ public class FeatureFlags {
      */
     public boolean isPlatformsEnabled() {
         boolean enabled = flags.getOrDefault("platformsTab", false);
-        System.out.println("DEBUG: FeatureFlags.isPlatformsEnabled() returning: " + enabled);
+        LOG.debug("FeatureFlags.isPlatformsEnabled() returning: " + enabled);
         return enabled;
     }
     
@@ -236,7 +236,7 @@ public class FeatureFlags {
         String systemProperty = System.getProperty("jakarta.migration.experimental_features");
         if (systemProperty != null) {
             boolean result = "true".equalsIgnoreCase(systemProperty);
-            System.out.println("DEBUG: Experimental features from system property: " + result);
+            LOG.debug("Experimental features from system property: " + result);
             return result;
         }
         
@@ -244,13 +244,13 @@ public class FeatureFlags {
         String envVar = System.getenv("JAKARTA_MIGRATION_EXPERIMENTAL_FEATURES");
         if (envVar != null) {
             boolean result = "true".equalsIgnoreCase(envVar);
-            System.out.println("DEBUG: Experimental features from environment variable: " + result);
+            LOG.debug("Experimental features from environment variable: " + result);
             return result;
         }
         
         // Finally check internal flags (loaded from config files)
         boolean result = flags.getOrDefault("experimental_features", false);
-        System.out.println("DEBUG: Experimental features from internal flags: " + result);
+        LOG.debug("Experimental features from internal flags: " + result);
         return result;
     }
     
@@ -267,20 +267,20 @@ public class FeatureFlags {
      * Enables or disables platforms tab features.
      */
     public void setPlatformsEnabled(boolean enabled) {
-        System.out.println("DEBUG: FeatureFlags.setPlatformsEnabled() called with: " + enabled);
+        LOG.debug("FeatureFlags.setPlatformsEnabled() called with: " + enabled);
         flags.put("platformsTab", enabled);
         LOG.info("Platforms tab feature enabled: " + enabled);
-        System.out.println("DEBUG: FeatureFlags.setPlatformsEnabled() - flags now contains: " + flags.get("platformsTab"));
+        LOG.debug("FeatureFlags.setPlatformsEnabled() - flags now contains: " + flags.get("platformsTab"));
     }
     
     /**
      * Enables or disables experimental features.
      */
     public void setExperimentalFeaturesEnabled(boolean enabled) {
-        System.out.println("DEBUG: FeatureFlags.setExperimentalFeaturesEnabled() called with: " + enabled);
+        LOG.debug("FeatureFlags.setExperimentalFeaturesEnabled() called with: " + enabled);
         flags.put("experimental_features", enabled);
         LOG.info("Experimental features enabled: " + enabled);
-        System.out.println("DEBUG: FeatureFlags.setExperimentalFeaturesEnabled() - flags now contains: " + flags.get("experimental_features"));
+        LOG.debug("FeatureFlags.setExperimentalFeaturesEnabled() - flags now contains: " + flags.get("experimental_features"));
     }
     
     /**

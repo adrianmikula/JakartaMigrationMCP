@@ -9,8 +9,6 @@ import adrianmikula.jakartamigration.platforms.config.PlatformConfigLoader;
 import adrianmikula.jakartamigration.platforms.config.RiskScoringConfig;
 import adrianmikula.jakartamigration.analysis.persistence.CentralMigrationAnalysisStore;
 import adrianmikula.jakartamigration.analysis.persistence.ObjectMapperService;
-import adrianmikula.jakartamigration.intellij.util.DevModeLogger;
-
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.intellij.openapi.project.Project;
 
@@ -96,7 +94,6 @@ public class PlatformsTabComponent {
      * 100% free - no credit limitations.
      */
     public void scanProject() {
-        System.out.println("[DEBUG] Starting enhanced platform scan for project: " + project.getBasePath());
         log.debug("Starting enhanced platform scan for project: {}", project.getBasePath());
 
         scanButton.setEnabled(false);
@@ -105,9 +102,9 @@ public class PlatformsTabComponent {
         SwingWorker<EnhancedPlatformScanResult, Void> worker = new SwingWorker<>() {
             @Override
             protected EnhancedPlatformScanResult doInBackground() throws Exception {
-                System.out.println("[DEBUG] Calling detectionService.scanProjectWithArtifacts()");
+                log.debug("Calling detectionService.scanProjectWithArtifacts()");
                 EnhancedPlatformScanResult result = detectionService.scanProjectWithArtifacts(java.nio.file.Paths.get(project.getBasePath()));
-                System.out.println("[DEBUG] Scan completed. Found platforms: " + result.getDetectedPlatforms());
+                log.debug("Scan completed. Found platforms: {}", result.getDetectedPlatforms());
                 return result;
             }
 
@@ -115,7 +112,6 @@ public class PlatformsTabComponent {
             protected void done() {
                 try {
                     EnhancedPlatformScanResult scanResult = get();
-                    System.out.println("[DEBUG] SwingWorker done. Found " + scanResult.getDetectedPlatforms().size() + " platforms");
                     log.debug("Enhanced platform scan completed. Found {} platforms, WARs: {}, EARs: {}",
                              scanResult.getDetectedPlatforms().size(),
                              scanResult.getWarCount(),
@@ -125,7 +121,6 @@ public class PlatformsTabComponent {
                     scanButton.setEnabled(true);
                     scanButton.setText("Analyse Project");
                 } catch (Exception e) {
-                    System.err.println("[DEBUG] Platform scan failed: " + e.getMessage());
                     log.error("Platform scan failed: {}", e.getMessage(), e);
                     displayError("Failed to scan project: " + e.getMessage());
                     scanButton.setEnabled(true);
@@ -155,7 +150,8 @@ public class PlatformsTabComponent {
      * Unified display method for both simple and enhanced results
      */
     private void displayResults(EnhancedPlatformScanResult scanResult) {
-        System.out.println("[DEBUG] displayResults() called with " + scanResult.getDetectedPlatforms().size() + " detected platforms and " + scanResult.getInferredPlatforms().size() + " inferred platforms");
+        log.debug("displayResults() called with {} detected platforms and {} inferred platforms",
+                scanResult.getDetectedPlatforms().size(), scanResult.getInferredPlatforms().size());
         this.currentScanResult = scanResult;
         
         clearResults();
@@ -164,10 +160,11 @@ public class PlatformsTabComponent {
         List<String> inferredPlatforms = scanResult.getInferredPlatforms();
         int totalDeployments = scanResult.getTotalDeploymentCount();
         
-        System.out.println("[DEBUG] detectedPlatforms isEmpty: " + detectedPlatforms.isEmpty() + ", inferredPlatforms isEmpty: " + inferredPlatforms.isEmpty() + ", totalDeployments: " + totalDeployments);
+        log.debug("detectedPlatforms isEmpty: {}, inferredPlatforms isEmpty: {}, totalDeployments: {}",
+                detectedPlatforms.isEmpty(), inferredPlatforms.isEmpty(), totalDeployments);
         
         if (detectedPlatforms.isEmpty() && inferredPlatforms.isEmpty() && totalDeployments == 0) {
-            System.out.println("[DEBUG] Adding 'no results' label");
+            log.debug("Adding 'no results' label");
             resultsPanel.add(createNoResultsLabel());
         } else {
             // Section 1: Detected Platforms (cards) - includes both detected and inferred
@@ -504,7 +501,7 @@ public class PlatformsTabComponent {
      * Refreshes the UI
      */
     public void refreshUI() {
-        System.out.println("DEBUG: PlatformsTabComponent.refreshUI() called");
+        log.debug("PlatformsTabComponent.refreshUI() called");
         resultsPanel.revalidate();
         resultsPanel.repaint();
     }

@@ -1,14 +1,14 @@
-# ADR 0066: Force-Directed Graph Calibration - Rollback to Original
+# ADR 0008: Force-Directed Graph Calibration - Rollback to Original
 
 ## Status
-Rejected - Rolled Back to Original (ADR-0065)
+Rejected - Rolled Back to Original (ADR-0007)
 
 ## Context
 The force-directed dependency tree layout in the IntelliJ plugin was experiencing calibration issues where node distances oscillated between extremes:
 - Initially, distances were too small causing nodes to overlap
 - After tuning, distances became too large spreading nodes too far apart
 
-The previous implementation (ADR-0065) used inverse square root scaling: `scaleFactor = sqrt(OPTIMAL_NODE_COUNT / nodeCount)` with a fixed baseline of 50 nodes. This approach had limitations:
+The previous implementation (ADR-0007) used inverse square root scaling: `scaleFactor = sqrt(OPTIMAL_NODE_COUNT / nodeCount)` with a fixed baseline of 50 nodes. This approach had limitations:
 - Fixed baseline didn't account for actual canvas dimensions
 - Spacing was too large on some screen sizes
 
@@ -46,12 +46,12 @@ We attempted a hybrid approach that combined the simple, proven structure from t
 After two failed attempts to improve the layout, we decided to completely revert to the original working version (commit b3186b0cc52ca4b51420ef948d5a35614ff066b3).
 
 **Rationale:**
-- The original version (ADR-0065) was working correctly
+- The original version (ADR-0007) was working correctly
 - Spacing issues (too large on some screens) are minor compared to a completely broken layout
 - We can address spacing separately in the future if needed
 - Attempting to fix spacing broke the fundamental layout algorithm
 
-**Reverted to Original (ADR-0065):**
+**Reverted to Original (ADR-0007):**
 - Inverse square root scaling: `scaleFactor = sqrt(OPTIMAL_NODE_COUNT / nodeCount)`
 - BASE_REPULSION_STRENGTH = 2500
 - BASE_NODE_WIDTH = 120
@@ -69,6 +69,6 @@ After two failed attempts to improve the layout, we decided to completely revert
 - **Neutral**: Future work can address spacing with more careful testing
 
 ## References
-- ADR-0065: Dynamic Graph Spacing and Standard Panning (original working approach)
+- ADR-0007: Dynamic Graph Spacing and Standard Panning (original working approach)
 - Commit b3186b0cc52ca4b51420ef948d5a35614ff066b3: Working version (reverted to this)
 - Commit 5aa8744343f23726e6e58bc4f21ded744f5a9069: First failed attempt (industry-standard techniques)

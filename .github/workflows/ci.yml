@@ -36,8 +36,28 @@ jobs:
       - name: Make gradlew executable
         run: chmod +x gradlew
 
+      # premium-intellij-plugin tests need the IntelliJ IDE for the
+      # instrumented test classpath (same setup as the unit-tests job).
+      - name: Cache IntelliJ IDEA
+        id: cache-idea-fast
+        uses: actions/cache@v4
+        with:
+          path: ~/idea
+          key: intellij-ideaIC-2024.3-${{ runner.os }}
+          restore-keys: |
+            intellij-ideaIC-2024.3-${{ runner.os }}
+
+      - name: Download IntelliJ IDEA
+        if: steps.cache-idea-fast.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p ~/idea
+          curl -L --retry 3 --retry-delay 5 "https://download.jetbrains.com/idea/ideaIC-2024.3.tar.gz" | tar -xz -C ~/idea --strip-components=1
+
+      - name: Set IDEA_HOME
+        run: echo "IDEA_HOME=${{ runner.home }}/idea" >> $GITHUB_ENV
+
       - name: Run fast tests (all modules)
-        run: ./gradlew :community-core-engine:fastTest :community-mcp-server:fastTest :premium-core-engine:fastTest :premium-experiment-engine:fastTest :premium-mcp-server:fastTest --configure-on-demand
+        run: ./gradlew :community-core-engine:fastTest :community-mcp-server:fastTest :premium-core-engine:fastTest :premium-experiment-engine:fastTest :premium-mcp-server:fastTest :premium-intellij-plugin:fastTest --configure-on-demand
 
       - name: Upload test results
         if: always()

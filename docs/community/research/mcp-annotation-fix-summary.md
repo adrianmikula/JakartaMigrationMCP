@@ -86,7 +86,7 @@ After applying these fixes, verify:
 3. `docs/research/mcp-annotation-research.md` (new)
    - Research document comparing our implementation with working examples
 
-4. `docs/standards/annotation-problems.md` (updated)
+4. `docs/community/standards/annotation-problems.md` (updated)
    - Added root cause analysis section explaining the startup failure issue
 
 ## Next Steps

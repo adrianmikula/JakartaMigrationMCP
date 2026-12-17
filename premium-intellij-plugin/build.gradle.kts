@@ -16,6 +16,14 @@ plugins {
     // id("com.github.spotbugs") version "6.0.25" // Disabled due to configuration issues
     // id("net.ltgt.errorprone") version "4.1.0" // Disabled due to configuration issues
 }
+
+// The plugin JAR embeds the engine modules' classes directly (see the `jar`
+// task below), which requires their `sourceSets` extensions to be registered
+// when this module's tasks are configured. Declare the evaluation dependency
+// explicitly so this also holds under --configure-on-demand.
+evaluationDependsOn(":community-core-engine")
+evaluationDependsOn(":premium-core-engine")
+
 tasks.withType<JacocoReport> {
     dependsOn("test")
 
@@ -203,6 +211,34 @@ tasks.named<org.jetbrains.intellij.tasks.PrepareSandboxTask>("prepareSandbox") {
     }
 }
 
+// Test classes excluded from the `test` and `fastTest` tasks: they require a
+// full IntelliJ Platform environment, external services or network access, or
+// are disabled.
+val pluginTestExcludes = listOf(
+    // UI tests that require full IntelliJ Platform environment
+    "**/ui/UI*Tests.class",
+    "**/ui/UI*TestSuite.class",
+    "**/ui/ComprehensiveJakartaLookupTest.class",
+    "**/ui/PlatformsTabComponentTest.class",
+    "**/ui/ReportsTabComponentTest.class",
+    "**/ui/StranglerPatternValidationTest.class",
+    // Integration tests that require external services or network access
+    "**/service/ComprehensiveJakartaLookupTest.class",
+    "**/service/SimpleJakartaLookupTest.class",
+    "**/service/AdvancedScanningServiceIntegrationTest.class",
+    // Tests that require BasePlatformTestCase (IntelliJ Platform environment)
+    "**/*IntegrationTest.class",
+    // Tests that are marked with @Disabled
+    "**/service/RiskScoringServiceTest.class",
+    "**/license/CheckLicenseTest.class",
+    "**/license/CheckLicenseValidationTest.class",
+    "**/license/LicenseExpirationNotifierTest.class",
+    "**/license/CheckLicenseCoreTest.class",
+    "**/license/CheckLicenseRegistrationTest.class",
+    "**/config/LicenseFailsafeConfigTest.class",
+    "**/ui/MigrationToolWindowPremiumTest.class",
+)
+
 tasks {
     patchPluginXml {
         version.set(project.version.toString())
@@ -250,37 +286,36 @@ tasks {
     test {
         useJUnitPlatform()
 
-        // Exclude UI tests that require full IntelliJ Platform environment
-        exclude("**/ui/UI*Tests.class")
-        exclude("**/ui/UI*TestSuite.class")
-        exclude("**/ui/ComprehensiveJakartaLookupTest.class")
-        exclude("**/ui/PlatformsTabComponentTest.class")
-        exclude("**/ui/ReportsTabComponentTest.class")
-        exclude("**/ui/StranglerPatternValidationTest.class")
-        
-        // Exclude integration tests that require external services or network access
-        exclude("**/service/ComprehensiveJakartaLookupTest.class")
-        exclude("**/service/SimpleJakartaLookupTest.class")
-        exclude("**/service/AdvancedScanningServiceIntegrationTest.class")
-        
-        // Exclude tests that require BasePlatformTestCase (IntelliJ Platform environment)
-        exclude("**/*IntegrationTest.class")
-        
-        // Exclude tests that are marked with @Disabled
-        exclude("**/service/RiskScoringServiceTest.class")
-        exclude("**/license/CheckLicenseTest.class")
-        exclude("**/license/CheckLicenseValidationTest.class")
-        exclude("**/license/LicenseExpirationNotifierTest.class")
-        exclude("**/license/CheckLicenseCoreTest.class")
-        exclude("**/license/CheckLicenseRegistrationTest.class")
-        exclude("**/config/LicenseFailsafeConfigTest.class")
-        exclude("**/ui/MigrationToolWindowPremiumTest.class")
-        
+        pluginTestExcludes.forEach { exclude(it) }
+
         // Exclude slow/integration tests that depend on external services
         systemProperty("junit.jupiter.conditions.deactivate", "org.junit.jupiter.engine.extension.*")
         useJUnitPlatform {
             excludeTags("slow", "integration")
         }
+    }
+
+    // Fast test task for parity with the other modules. Shares the `test`
+    // task's scope (which already excludes slow, integration, and
+    // platform-dependent tests) so it can serve as the module's inner-loop
+    // signal: ./gradlew :premium-intellij-plugin:fastTest
+    register<Test>("fastTest") {
+        group = "verification"
+        description = "Runs fast subset of tests for quick feedback"
+
+        useJUnitPlatform {
+            excludeTags("slow", "integration")
+        }
+        pluginTestExcludes.forEach { exclude(it) }
+        systemProperty("junit.jupiter.conditions.deactivate", "org.junit.jupiter.engine.extension.*")
+
+        // The IntelliJ Gradle plugin wires instrumented classes and IDE jars
+        // into the `test` task only, so reuse its fully configured classpath
+        // and system properties to run against the same environment.
+        val testTask = named<Test>("test").get()
+        classpath = testTask.classpath
+        testClassesDirs = testTask.testClassesDirs
+        testTask.systemProperties.forEach { (key, value) -> systemProperty(key, value) }
     }
 
     /**

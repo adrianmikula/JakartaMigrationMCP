@@ -12,6 +12,7 @@ import com.intellij.openapi.project.Project;
 import com.intellij.openapi.startup.StartupActivity;
 import adrianmikula.jakartamigration.analytics.service.UserIdentificationService;
 import adrianmikula.jakartamigration.analytics.service.UsageService;
+import adrianmikula.jakartamigration.config.FeatureFlagsProperties;
 import org.jetbrains.annotations.NotNull;
 
 import java.awt.Desktop;
@@ -41,8 +42,7 @@ public class LicenseExpirationNotifier implements StartupActivity {
     // Notification group ID - must match plugin.xml
     private static final String NOTIFICATION_GROUP_ID = "JakartaMigration.LicenseExpiration";
     
-    // Plugin marketplace URL
-    private static final String MARKETPLACE_URL = "https://plugins.jetbrains.com/plugin/30093-jakarta-migration";
+    // Plugin marketplace URL is config-driven via FeatureFlagsProperties/ProductUrls
     
     // Persistence keys
     private static final String EXPIRATION_NOTIFIED_KEY = "jakarta.migration.expiration.notified";
@@ -173,7 +173,7 @@ public class LicenseExpirationNotifier implements StartupActivity {
                         usageService.trackUpgradeClick("license_expiration_notifier", "Notification");
                     } catch (Exception ex) {
                         // Log error but don't prevent upgrade
-                        System.err.println("Failed to track upgrade click analytics: " + ex.getMessage());
+                        LOG.warn("Failed to track upgrade click analytics", ex);
                     }
                     openMarketplace();
                     notification.expire();
@@ -200,7 +200,7 @@ public class LicenseExpirationNotifier implements StartupActivity {
      */
     private static void openMarketplace() {
         try {
-            Desktop.getDesktop().browse(new URI(MARKETPLACE_URL));
+            Desktop.getDesktop().browse(new URI(FeatureFlagsProperties.getMarketplaceUrl()));
         } catch (Exception e) {
             LOG.warn("LicenseExpirationNotifier: Failed to open marketplace URL", e);
         }

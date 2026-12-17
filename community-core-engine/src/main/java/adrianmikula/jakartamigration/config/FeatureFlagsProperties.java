@@ -120,16 +120,18 @@ public class FeatureFlagsProperties {
         /**
          * Premium/Paid tier.
          * All features including auto-fixes, one-click refactor, binary fixes.
-         * Requires active JetBrains Marketplace subscription ($49/month or $399/year).
+         * Requires active JetBrains Marketplace subscription (see pricing.properties).
          */
         PREMIUM
     }
 
     /**
      * Get JetBrains Marketplace purchase URL.
+     * Delegates to {@link ProductUrls} so the URL is config-driven
+     * (product-urls.properties with env/system-property overrides).
      */
     public static String getMarketplaceUrl() {
-        return "https://plugins.jetbrains.com/plugin/30093-jakarta-migration";
+        return ProductUrls.getMarketplaceUrl();
     }
 
     /**

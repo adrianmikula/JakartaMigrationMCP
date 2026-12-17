@@ -2,6 +2,7 @@ package adrianmikula.jakartamigration.intellij.ui.components;
 
 import adrianmikula.jakartamigration.analytics.service.UsageService;
 import adrianmikula.jakartamigration.analytics.service.UserIdentificationService;
+import adrianmikula.jakartamigration.config.FeatureFlagsProperties;
 import com.intellij.ui.components.JBLabel;
 import com.intellij.ui.components.JBPanel;
 
@@ -17,8 +18,6 @@ import java.net.URI;
  * and an "Upgrade to Premium" link.
  */
 public class TruncationNoticePanel extends JBPanel<TruncationNoticePanel> {
-
-    private static final String MARKETPLACE_URL = "https://plugins.jetbrains.com/plugin/30093-jakarta-migration";
 
     private final JBLabel messageLabel;
     private final JButton upgradeButton;
@@ -126,13 +125,14 @@ public class TruncationNoticePanel extends JBPanel<TruncationNoticePanel> {
      * Opens the JetBrains Marketplace to upgrade.
      */
     private void openMarketplace() {
+        String marketplaceUrl = FeatureFlagsProperties.getMarketplaceUrl();
         try {
-            Desktop.getDesktop().browse(new URI(MARKETPLACE_URL));
+            Desktop.getDesktop().browse(new URI(marketplaceUrl));
         } catch (Exception ex) {
             // Log error or show dialog - fallback handled by caller if needed
             JOptionPane.showMessageDialog(
                     this,
-                    "Please visit: " + MARKETPLACE_URL,
+                    "Please visit: " + marketplaceUrl,
                     "Upgrade to Premium",
                     JOptionPane.INFORMATION_MESSAGE
             );
