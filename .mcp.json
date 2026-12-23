@@ -1,5 +1,9 @@
 {
   "mcpServers": {
+    "jakarta-migration": {
+      "command": "npx",
+      "args": ["-y", "@jakarta-migration/mcp-server"]
+    },
     "gradle": {
       "command": "./gradlew",
       "args": ["--no-daemon"]
