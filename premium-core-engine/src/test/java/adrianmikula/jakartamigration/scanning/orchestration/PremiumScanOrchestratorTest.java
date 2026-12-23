@@ -119,11 +119,21 @@ class PremiumScanOrchestratorTest {
                 projectPath, ScanMode.QUICK, Set.of(), FeatureFlagsProperties.LicenseTier.PREMIUM);
 
         Map<String, Integer> phaseCompleted = new ConcurrentHashMap<>();
-        ScanProgressCallback callback = (phase, completed, total) -> phaseCompleted.put(phase, completed);
+        // Phase completion callbacks (completed > 0) fire asynchronously via
+        // CompletableFuture.whenComplete and may not have run before the result
+        // future completes, so wait for all three before asserting.
+        CountDownLatch phasesCompleted = new CountDownLatch(3);
+        ScanProgressCallback callback = (phase, completed, total) -> {
+            phaseCompleted.put(phase, completed);
+            if (completed > 0) {
+                phasesCompleted.countDown();
+            }
+        };
 
         ScanResult result = orchestrator.orchestrate(request, callback).get(5, TimeUnit.SECONDS);
 
         assertThat(result).isNotNull();
+        assertThat(phasesCompleted.await(5, TimeUnit.SECONDS)).isTrue();
         assertThat(phaseCompleted).containsEntry("Source Code Scanning", 1);
         assertThat(phaseCompleted).containsEntry("Dependency Analysis", 2);
         assertThat(phaseCompleted).containsEntry("Advanced Scans", 3);
